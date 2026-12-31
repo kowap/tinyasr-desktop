@@ -46,6 +46,18 @@ func expect[T comparable](t *testing.T, ch <-chan T, want T) {
 	}
 }
 
+func expectKey(t *testing.T, l *Listener, want Event) {
+	t.Helper()
+	select {
+	case e := <-l.Events:
+		if e.Kind != want.Kind || e.Tap != want.Tap {
+			t.Fatalf("получили %+v, ждали %+v", e, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("не дождались %+v", want)
+	}
+}
+
 func kinds(l *Listener) <-chan Kind {
 	ch := make(chan Kind, 16)
 	go func() {
@@ -102,31 +114,20 @@ func TestReleaseWithoutSignal(t *testing.T) {
 // Касание отличается от удержания, даже если об отпускании не сообщили.
 func TestTap(t *testing.T) {
 	p, l, _ := started(t)
-	next := func(want Event) {
-		t.Helper()
-		select {
-		case e := <-l.Events:
-			if e.Kind != want.Kind || e.Tap != want.Tap {
-				t.Fatalf("получили %+v, ждали %+v", e, want)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("не дождались %+v", want)
-		}
-	}
 	for _, reported := range []bool{true, false} {
 		p.Emit("Activated", shortcutID)
-		next(Event{Kind: Down})
+		expectKey(t, l, Event{Kind: Down})
 		if reported {
 			p.Emit("Deactivated", shortcutID)
 		}
-		next(Event{Kind: Up, Tap: true})
+		expectKey(t, l, Event{Kind: Up, Tap: true})
 	}
 	p.Emit("Activated", shortcutID)
-	next(Event{Kind: Down})
+	expectKey(t, l, Event{Kind: Down})
 	time.Sleep(300 * time.Millisecond)
 	p.Emit("Activated", shortcutID)
 	p.Emit("Deactivated", shortcutID)
-	next(Event{Kind: Up})
+	expectKey(t, l, Event{Kind: Up})
 }
 
 // Одну клавишу держат, пока не сообщат об отпускании: повторы обрывает набор текста.
@@ -135,16 +136,16 @@ func TestSingleKeyNeedsNoRepeats(t *testing.T) {
 	expect(t, triggers, "Press <Control><Alt>space")
 	p.Rebind("Press F9")
 	expect(t, triggers, "Press F9")
-	events := kinds(l)
 	p.Emit("Activated", shortcutID)
-	expect(t, events, Down)
+	expectKey(t, l, Event{Kind: Down})
 	select {
-	case k := <-events:
+	case k := <-l.Events:
 		t.Fatalf("запись прервалась, пока держали: %v", k)
 	case <-time.After(300*time.Millisecond + 2*silence):
 	}
 	p.Emit("Deactivated", shortcutID)
-	expect(t, events, Up)
+	// Tap оставил бы микрофон включённым в режиме «по словам».
+	expectKey(t, l, Event{Kind: Up})
 }
 
 // Без автоповтора пропавшее отпускание исправляет второе нажатие.
@@ -187,6 +188,37 @@ func TestPortalRestart(t *testing.T) {
 	expect(t, triggers, "Press <Control><Alt>space")
 	p.Emit("Activated", shortcutID)
 	expect(t, events, Down)
+}
+
+// Клавиши уже отпущены, но запись «по словам» продолжается до второго нажатия.
+func TestPortalRestartAfterTap(t *testing.T) {
+	p, l, triggers := started(t)
+	expect(t, triggers, "Press <Control><Alt>space")
+	p.Emit("Activated", shortcutID)
+	p.Emit("Deactivated", shortcutID)
+	expectKey(t, l, Event{Kind: Down})
+	expectKey(t, l, Event{Kind: Up, Tap: true})
+	p.Stop()
+	expectKey(t, l, Event{Kind: Cancel})
+	p.Serve()
+	expect(t, triggers, "Press <Control><Alt>space")
+	p.Emit("Activated", shortcutID)
+	expectKey(t, l, Event{Kind: Down})
+}
+
+func TestRebindWhileHeld(t *testing.T) {
+	p, l, triggers := started(t)
+	expect(t, triggers, "Press <Control><Alt>space")
+	events := kinds(l)
+	p.Emit("Activated", shortcutID)
+	expect(t, events, Down)
+	p.Rebind("Press F9")
+	expect(t, events, Cancel)
+	expect(t, triggers, "Press F9")
+	p.Emit("Activated", shortcutID)
+	p.Emit("Deactivated", shortcutID)
+	expect(t, events, Down)
+	expect(t, events, Up)
 }
 
 func TestDenied(t *testing.T) {

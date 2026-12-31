@@ -20,7 +20,7 @@ const (
 	panelW    = 320
 	panelH    = 250 // начальная, дальше окно подгоняется под содержимое
 	lastRunes = 30  // сколько букв последней диктовки показывать
-	repoURL   = "https://github.com/rmay1er/tinyasr-desktop"
+	repoURL   = "https://github.com/kowap/tinyasr-desktop"
 )
 
 var (
@@ -72,12 +72,13 @@ func iconPNG(state trayState) (data []byte, template bool) {
 type panel struct {
 	win *mygo.Window
 
-	message   *ui.Signal[string] // пусто, когда всё в порядке
-	keys      *ui.Signal[[]uint16]
-	capturing *ui.Signal[bool]
-	mode      *ui.Signal[int]
-	lang      *ui.Signal[string]
-	languages languageManager
+	message         *ui.Signal[string] // пусто, когда всё в порядке
+	cancelRecording *ui.Signal[chan struct{}]
+	keys            *ui.Signal[[]uint16]
+	capturing       *ui.Signal[bool]
+	mode            *ui.Signal[int]
+	lang            *ui.Signal[string]
+	languages       languageManager
 	// settingsHeight — высота экрана настроек, такой же делается экран языков.
 	settingsHeight float32
 	last           *ui.Signal[string]
@@ -85,9 +86,6 @@ type panel struct {
 	paste          *ui.Signal[string] // Linux: чем вставлять
 	glass          *ui.Signal[bool]   // Linux: фон за окном размыт
 
-	update   *ui.Signal[string] // версия, которая скачана и ждёт перезапуска
-	note     *ui.Signal[string] // ответ на проверку обновлений вместо версии
-	checking bool
 	captured time.Time // когда закончилось назначение клавиши
 	opened   int       // сколько раз открывали панель
 	menuOpen bool      // открыто меню выбора: фокус у него, а не у панели
@@ -101,18 +99,17 @@ func newPanel(cfg config.Config) *panel {
 		}
 	}
 	return &panel{
-		message:   ui.NewSignal(""),
-		keys:      ui.NewSignalFunc(cfg.Keys, slices.Equal),
-		capturing: ui.NewSignal(false),
-		mode:      ui.NewSignal(mode),
-		lang:      ui.NewSignal(cfg.Lang),
-		languages: newLanguageManager(),
-		last:      ui.NewSignal(""),
-		trigger:   ui.NewSignal(""),
-		paste:     ui.NewSignal(cfg.Paste),
-		glass:     ui.NewSignal(false),
-		update:    ui.NewSignal(""),
-		note:      ui.NewSignal(""),
+		message:         ui.NewSignal(""),
+		cancelRecording: ui.NewSignal[chan struct{}](nil),
+		keys:            ui.NewSignalFunc(cfg.Keys, slices.Equal),
+		capturing:       ui.NewSignal(false),
+		mode:            ui.NewSignal(mode),
+		lang:            ui.NewSignal(cfg.Lang),
+		languages:       newLanguageManager(),
+		last:            ui.NewSignal(""),
+		trigger:         ui.NewSignal(""),
+		paste:           ui.NewSignal(cfg.Paste),
+		glass:           ui.NewSignal(false),
 	}
 }
 
@@ -235,20 +232,35 @@ func (p *panel) header() {
 		})
 		ui.Column().Style(grow, s.Gap(1)).Children(func() {
 			ui.Text("TinyASR Desktop").Style(heading)
-			ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-				ui.Box().Style(s.Dynamic(func() s.Attr {
-					color := s.Palette.Success
-					if p.message.Get() != "" {
-						color = s.Palette.Warning
+			ui.Show(func() bool { return p.cancelRecording.Get() != nil }, func() {
+				label := i18n.T("Отменить запись", "Cancel recording")
+				ui.ButtonBase().Label(label).OnClick(func() {
+					select {
+					case p.cancelRecording.Peek() <- struct{}{}:
+					default:
 					}
-					return s.Of(s.Width(6), s.Height(6), s.Radius(3), s.Background(color))
-				}))
-				ui.Text(func() string {
-					if m := p.message.Get(); m != "" {
-						return m
-					}
-					return p.recordHint()
-				}).Style(hint, grow)
+				}).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(2), s.Background(s.Palette.Danger))
+						ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+					})
+				})
+			}, func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+					ui.Box().Style(s.Dynamic(func() s.Attr {
+						color := s.Palette.Success
+						if p.message.Get() != "" {
+							color = s.Palette.Warning
+						}
+						return s.Of(s.Width(6), s.Height(6), s.Radius(3), s.Background(color))
+					}))
+					ui.Text(func() string {
+						if m := p.message.Get(); m != "" {
+							return m
+						}
+						return p.recordHint()
+					}).Style(hint, grow)
+				})
 			})
 		})
 		iconBtn(powerIcon, i18n.T("Выход", "Quit"), mygo.App.Quit)
@@ -334,29 +346,12 @@ func (a *app) settingsView() {
 			})
 		})
 	})
-	ui.Row().Style(s.Align(s.Center)).Children(func() {
-		ui.Show(func() bool { return p.update.Get() == "" }, func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-				ui.Text(func() string {
-					if n := p.note.Get(); n != "" {
-						return n
-					}
-					return "tinyasr-desktop v" + mygo.App.Version()
-				}).Style(version)
-				check := i18n.T("Проверить обновления", "Check for updates")
-				ui.ButtonBase().Label(check).Tooltip(check).Style(repoLink, s.Width(18), s.Height(18)).OnClick(p.checkNow).Children(func() {
-					ui.Icon(refreshIcon).Style(s.Width(10), s.Height(10))
-				})
-			})
-		})
-		ui.Show(func() bool { return p.update.Get() != "" }, func() {
-			restart := func() { mygo.App.Relaunch() }
-			ui.ButtonBase().Style(updateLink).OnClick(restart).Children(func() {
-				ui.Text(func() string {
-					return i18n.T("↻ Обновить до v", "↻ Update to v") + p.update.Get() +
-						i18n.T(" и перезапустить", " and restart")
-				})
-			})
+	ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+		ui.Text("tinyasr-desktop v" + mygo.App.Version()).Style(version)
+		releases := i18n.T("Открыть релизы на GitHub", "View releases on GitHub")
+		openReleases := func() { go mygo.Shell.OpenExternal(repoURL + "/releases") }
+		ui.ButtonBase().Label(releases).Tooltip(releases).Style(repoLink, s.Width(18), s.Height(18)).OnClick(openReleases).Children(func() {
+			ui.Icon(refreshIcon).Style(s.Width(10), s.Height(10))
 		})
 		ui.Box().Style(grow)
 		click := func() { go mygo.Shell.OpenExternal(repoURL) }

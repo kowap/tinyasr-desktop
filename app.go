@@ -32,6 +32,7 @@ type wordTyper interface {
 type take struct {
 	session *asr.Session
 	rec     *recorder.Recording
+	cancel  chan struct{} // кнопка в панели отменяет только эту запись
 	started time.Time
 	shown   bool         // звук и поп-овер уже показаны
 	mode    string       // режим на момент начала записи
@@ -46,7 +47,14 @@ func (a *app) run() {
 	var cur *take
 	var feedback <-chan time.Time
 	for {
+		var cancel <-chan struct{}
+		if cur != nil {
+			cancel = cur.cancel
+		}
 		select {
+		case <-cancel:
+			a.abort(cur)
+			cur = nil
 		case <-feedback:
 			if cur != nil {
 				cur.shown = true
@@ -62,7 +70,13 @@ func (a *app) run() {
 		case keys := <-a.pastes:
 			a.cfg.Paste = keys
 			a.save()
-		case e := <-a.keys.Events:
+		case e, ok := <-a.keys.Events:
+			if !ok {
+				if cur != nil {
+					a.abort(cur)
+				}
+				return
+			}
 			switch {
 			case e.Kind == hotkey.Down && cur == nil:
 				if cur = a.begin(); cur != nil {
@@ -106,6 +120,9 @@ func (a *app) begin() *take {
 	}
 	s, err := asr.Start(a.engine, a.cfg.Lang, live)
 	if err != nil {
+		if typer != nil {
+			typer.stop()
+		}
 		a.fail(err)
 		return nil
 	}
@@ -118,30 +135,41 @@ func (a *app) begin() *take {
 		a.fail(err)
 		return nil
 	}
+	cancel := make(chan struct{}, 1)
+	mygo.RunOnMain(func() { a.panel.cancelRecording.Set(cancel) })
 	a.status(stateRecording, "")
-	return &take{session: s, rec: rec, started: time.Now(), mode: mode, clicked: clicked, typer: typer}
+	return &take{session: s, rec: rec, cancel: cancel, started: time.Now(), mode: mode, clicked: clicked, typer: typer}
+}
+
+func (a *app) stopMic(t *take) {
+	if err := t.rec.Stop(); err != nil {
+		log.Print(err)
+	}
+	mygo.RunOnMain(func() { a.panel.cancelRecording.Set(nil) })
 }
 
 func (a *app) abort(t *take) {
-	_ = t.rec.Stop()
-	t.session.Abort()
+	// Движок ещё может прислать черновик, пока закрываем микрофон.
+	t.clicked.Store(true)
 	if t.typer != nil {
+		t.typer.pause()
 		t.typer.stop()
 	}
+	a.stopMic(t)
+	t.session.Abort()
 	a.over.hide()
 	a.status(stateIdle, "")
 }
 
 func (a *app) finish(t *take) {
-	if time.Since(t.started) < minHold {
+	// Если кнопка отмены и отпускание пришли вместе, не вставляем текст.
+	if len(t.cancel) != 0 || time.Since(t.started) < minHold {
 		a.abort(t)
 		return
 	}
 	released := time.Now()
+	a.stopMic(t)
 	a.status(stateIdle, "")
-	if err := t.rec.Stop(); err != nil {
-		log.Print(err)
-	}
 	// После остановки микрофона, чтобы звук не попал в запись.
 	if t.shown {
 		play(a.soundStop)

@@ -20,6 +20,7 @@ const (
 	typeFlagsChanged = 12
 	typeTimeout      = 0xFFFFFFFE
 	typeUserInput    = 0xFFFFFFFF
+	fieldAutorepeat  = 8
 	fieldKeycode     = 9
 	fieldSourcePID   = 41
 	keyEscape        = 53
@@ -88,7 +89,17 @@ func New(codes []uint16) *Listener {
 func (l *Listener) Capture() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.capture, l.caught, l.held = true, nil, false
+	l.cancelHold()
+	l.capture, l.caught = true, nil
+}
+
+// Если отпускание может не прийти, бросаем запись без вставки. Под l.mu.
+func (l *Listener) cancelHold() {
+	clear(l.pressed)
+	if l.held {
+		l.held = false
+		l.send(Event{Kind: Cancel})
+	}
 }
 
 // CancelCapture прерывает назначение клавиши без события.
@@ -118,12 +129,18 @@ func (l *Listener) Start() error {
 		addSource(currentLoop(), newSource(0, tap, 0), commonModes)
 		ready <- nil
 		runLoop()
+		l.mu.Lock()
+		l.cancelHold()
+		l.mu.Unlock()
 	}()
 	return <-ready
 }
 
 func (l *Listener) handle(_ uintptr, typ uint32, event, _ uintptr) uintptr {
 	if typ == typeTimeout || typ == typeUserInput {
+		l.mu.Lock()
+		l.cancelHold()
+		l.mu.Unlock()
 		tapEnable(l.tap, true)
 		return event
 	}
@@ -169,6 +186,10 @@ func (l *Listener) handle(_ uintptr, typ uint32, event, _ uintptr) uintptr {
 	case l.capture:
 		l.collect(code, down, known)
 	case slices.Contains(l.codes, code):
+		// После отмены автоповтор F-клавиши не должен снова открыть микрофон.
+		if typ == typeKeyDown && getField(event, fieldAutorepeat) != 0 {
+			break
+		}
 		all := !slices.ContainsFunc(l.codes, func(c uint16) bool { return !l.pressed[c] })
 		if down && all && !l.held {
 			l.held = true
@@ -199,10 +220,30 @@ func (l *Listener) collect(code uint16, down, known bool) {
 	}
 }
 
-// send не блокирует: колбэк перехватчика должен отвечать быстро.
+// send вызывается под l.mu. Колбэк перехватчика не должен ждать читателя.
 func (l *Listener) send(e Event) {
 	select {
 	case l.Events <- e:
+		return
 	default:
+	}
+
+	// При переполнении нельзя потерять Up или воспроизвести устаревший Down.
+	// Оставляем отмену и последнее назначение клавиш, если оно было.
+	l.held = false
+	clear(l.pressed)
+	captured := e.Kind == Captured
+	for {
+		select {
+		case old := <-l.Events:
+			captured = captured || old.Kind == Captured
+		default:
+			// Пишем только мы, а в пустой очереди есть место для обоих событий.
+			l.Events <- Event{Kind: Cancel}
+			if captured {
+				l.Events <- Event{Kind: Captured, Codes: l.codes}
+			}
+			return
+		}
 	}
 }

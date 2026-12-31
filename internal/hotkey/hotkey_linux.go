@@ -135,11 +135,7 @@ func triggerOf(list dbus.Variant) (trigger string, ok bool) {
 func (l *Listener) watch(signals <-chan *dbus.Signal) {
 	for {
 		l.follow(signals)
-		// Отпускания уже не будет: запись не должна идти вечно.
-		if l.held {
-			l.held = false
-			l.send(Event{Kind: Cancel})
-		}
+		l.cancelRecording()
 		l.conn.Close()
 		for retry := l.retry; ; retry = min(2*retry, time.Minute) {
 			select {
@@ -171,7 +167,7 @@ func (l *Listener) follow(signals <-chan *dbus.Signal) {
 			}
 			l.handle(s)
 		case <-released:
-			l.release()
+			l.release(true)
 		}
 	}
 }
@@ -183,15 +179,32 @@ func (l *Listener) setTrigger(trigger string) {
 	l.OnTrigger(trigger)
 }
 
-func (l *Listener) release() {
+func (l *Listener) stopReleaseTimer() {
 	if l.released != nil {
 		l.released.Stop()
 		l.released = nil
 	}
+}
+
+// При потере сочетания отменяем и запись, начатую касанием. После Up
+// клавиши уже отпущены, но только приложение знает, идёт ли ещё запись.
+func (l *Listener) cancelRecording() {
+	l.stopReleaseTimer()
+	l.held = false
+	if !l.last.IsZero() {
+		l.last = time.Time{}
+		l.send(Event{Kind: Cancel})
+	}
+}
+
+func (l *Listener) release(byTimer bool) {
+	l.stopReleaseTimer()
 	if l.held {
 		l.held = false
-		// О касании узнаём и с опозданием: повторов не было ни одного.
-		l.send(Event{Kind: Up, Tap: l.last.Equal(l.since) && (l.repeats || time.Since(l.since) < tap)})
+		// Таймер срабатывает с опозданием. При настоящем отпускании учитываем
+		// длительность: во время набора одиночная клавиша может не повторяться.
+		short := l.last.Equal(l.since) && (byTimer || time.Since(l.since) < tap)
+		l.send(Event{Kind: Up, Tap: short})
 	}
 }
 
@@ -203,7 +216,7 @@ func (l *Listener) pressed() {
 	since := now.Sub(l.last)
 	l.last = now
 	if l.held && since > pressAgain {
-		l.release()
+		l.release(false)
 		return
 	}
 	delay, interval, ok := l.delay, l.interval, l.repeats
@@ -257,12 +270,12 @@ func (l *Listener) handle(s *dbus.Signal) {
 		}
 	case portal.GlobalShortcuts + ".Deactivated":
 		if s.Body[1] == shortcutID {
-			l.release()
+			l.release(false)
 		}
 	case portal.GlobalShortcuts + ".ShortcutsChanged":
-		if trigger, ok := triggerOf(dbus.MakeVariant(s.Body[1])); ok {
-			l.setTrigger(trigger)
-		}
+		l.cancelRecording()
+		trigger, _ := triggerOf(dbus.MakeVariant(s.Body[1]))
+		l.setTrigger(trigger)
 	}
 }
 

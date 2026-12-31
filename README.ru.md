@@ -6,10 +6,10 @@
 
 **Офлайн-диктовка для macOS и Linux. Зажал клавишу, сказал, отпустил — текст напечатан.**
 
-[![Релиз](https://img.shields.io/github/v/release/rmay1er/tinyasr-desktop?color=0A84FF&label=релиз)](https://github.com/rmay1er/tinyasr-desktop/releases/latest)
+[![Релиз](https://img.shields.io/github/v/release/kowap/tinyasr-desktop?color=0A84FF&label=релиз)](https://github.com/kowap/tinyasr-desktop/releases)
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple)
 ![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-only-555555)
-![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
+![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go&logoColor=white)
 [![Лицензия: GPL v3](https://img.shields.io/badge/License-GPLv3-blue)](LICENSE)
 
 [English](README.md) · **Русский** · [Українська](README.uk.md)
@@ -29,17 +29,13 @@
 - **Три режима:** вставка после отпускания · черновик во время речи · печать по словам.
 - **Языки.** Русский, английский и украинский доступны сразу. Нажми на выбранный язык в панели: там можно скачать другие языки, выбрать один из установленных или удалить ненужный пакет.
 - **CLI** для расшифровки аудиофайлов, удобно для AI-агентов.
-- **Тихие обновления** из релизов GitHub.
+- **Отмена записи** в панели выключает микрофон без вставки итогового текста.
 
 Язык интерфейса — как в системе: русский или английский.
 
 ## Быстрая установка
 
-macOS 13 или новее на Apple Silicon. Одна команда в Терминале:
-
-```bash
-curl -fsSL https://github.com/rmay1er/tinyasr-desktop/releases/latest/download/install.sh | sh
-```
+На Apple Silicon с macOS 13 или новее [собери этот форк из исходников](#сборка-из-исходников). Скопируй `build/darwin-arm64/TinyASR Desktop.app` в Программы и открой приложение.
 
 Потом разреши **Микрофон** и **Универсальный доступ**, когда приложение попросит.
 
@@ -48,7 +44,7 @@ curl -fsSL https://github.com/rmay1er/tinyasr-desktop/releases/latest/download/i
 Приложение не нотаризовано Apple, поэтому macOS блокирует файлы, скачанные браузером
 («Apple could not verify…»). Перед открытием сними метку карантина.
 
-1. Скачай `.dmg` из [релизов](https://github.com/rmay1er/tinyasr-desktop/releases/latest) и выполни:
+1. Скачай `.dmg` из [релизов](https://github.com/kowap/tinyasr-desktop/releases) и выполни:
 
    ```bash
    xattr -d com.apple.quarantine ~/Downloads/tinyasr-desktop-*.dmg
@@ -64,8 +60,6 @@ curl -fsSL https://github.com/rmay1er/tinyasr-desktop/releases/latest/download/i
 4. Запусти и разреши **Микрофон** и **Универсальный доступ** (чтобы следить за клавишей и вставлять текст).
 
 Приложение живёт в строке меню. Режим, язык и клавиши — по клику на значок.
-
-<sub>Удаление (настройки остаются): <code>curl -fsSL https://github.com/rmay1er/tinyasr-desktop/releases/latest/download/install.sh &#124; sh -s -- --uninstall</code></sub>
 
 ## CLI
 
@@ -86,7 +80,7 @@ cat note.wav | tinyasr transcribe -
 
 ## Приватность
 
-Распознавание полностью локальное. При установке языка приложение скачивает пакет с Hugging Face и проверяет его SHA-256. Обновления проверяются на GitHub при запуске и раз в 6 часов. Новая версия заработает со следующего запуска.
+Распознавание полностью локальное. При установке языка приложение скачивает пакет с Hugging Face и проверяет его SHA-256. Этот форк не проверяет и не устанавливает обновления автоматически. Значок рядом с версией открывает страницу релизов в браузере.
 
 Настройки лежат в `~/Library/Application Support/tinyasr-desktop/`.
 
@@ -99,15 +93,8 @@ cat note.wav | tinyasr transcribe -
 ## Linux
 
 Для GNOME 48+ на Wayland. В KDE Plasma 6 есть те же системные интерфейсы, но там приложение ещё не проверено.
-Одна команда ставит последний релиз, root не нужен:
 
-```bash
-curl -fsSL https://github.com/rmay1er/tinyasr-desktop/releases/latest/download/install.sh | sh
-```
-
-Или скачай `.deb` или `.rpm` из [Releases](https://github.com/rmay1er/tinyasr-desktop/releases/latest). Как собрать самому: [Сборка из исходников](#сборка-из-исходников).
-
-<sub>Удалить (настройки останутся): <code>curl -fsSL https://github.com/rmay1er/tinyasr-desktop/releases/latest/download/install.sh &#124; sh -s -- --uninstall</code></sub>
+Установи `.deb` или `.rpm` из [релизов этого форка](https://github.com/kowap/tinyasr-desktop/releases), если пакет доступен, или [собери его из исходников](#сборка-из-исходников).
 
 При первом запуске система задаст два вопроса:
 
@@ -137,7 +124,7 @@ tinyasr gnome-extension install
 
 ## Сборка из исходников
 
-Нужны Go 1.27+, Rust (`cargo`), `git` и Xcode Command Line Tools.
+Нужны Go 1.27.5+, Rust (`cargo`), `git` и Xcode Command Line Tools.
 
 ```bash
 go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.18
@@ -149,7 +136,6 @@ mygo build          # build/darwin-arm64/TinyASR Desktop.app
 Тесты: `go test ./...`, а `./e2e/run.sh` проверяет приложение целиком в отдельном невидимом сеансе GNOME.
 
 Без `-sign` подпись ad hoc, и macOS спрашивает разрешения заново после каждой сборки.
-Если публикуешь форк, замени `updates` в `mygo.json` на свой репозиторий и ключ.
 
 ## Лицензия
 

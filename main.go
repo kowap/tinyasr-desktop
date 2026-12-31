@@ -89,11 +89,6 @@ func main() {
 		}
 		a.over = newOverlay()
 		linkCommand()
-		// Окон у приложения нет: без этого обновлённую версию сочтут неудачной.
-		mygo.Updater.ConfirmStart()
-		go autoUpdate(func(v string) {
-			mygo.RunOnMain(func() { a.panel.update.Set(v) })
-		})
 		go a.listen(firstRun)
 		// Клик по приложению, которое уже запущено: без этого ничего не видно.
 		mygo.App.OnActivate(func(bool) { a.showPanel() })

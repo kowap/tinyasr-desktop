@@ -6,11 +6,11 @@
 
 **Offline push-to-talk dictation for macOS and Linux. Hold a key, speak, release — the text is typed for you.**
 
-[![Release](https://img.shields.io/github/v/release/rmay1er/tinyasr-desktop?color=0A84FF)](https://github.com/rmay1er/tinyasr-desktop/releases/latest)
+[![Release](https://img.shields.io/github/v/release/kowap/tinyasr-desktop?color=0A84FF)](https://github.com/kowap/tinyasr-desktop/releases)
 [![Linux GNOME Wayland](https://img.shields.io/badge/Linux-GNOME%20Wayland-3584E4)](#linux)
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple)
 ![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-only-555555)
-![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
+![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go&logoColor=white)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue)](LICENSE)
 
 **English** · [Русский](README.ru.md) · [Українська](README.uk.md)
@@ -32,7 +32,7 @@ Speech recognition runs on your computer. Audio stays local and no account is ne
 - **Three modes:** insert after release · live preview while you speak · type word by word.
 - **Speech languages** include English, Russian and Ukrainian out of the box. Install additional languages and regional variants on demand.
 - **CLI** to transcribe audio files, handy for AI agents.
-- **Silent updates** from GitHub releases.
+- **Cancel recording** in the panel stops the microphone without pasting a final transcript.
 
 The interface follows the system language: Russian or English.
 
@@ -49,11 +49,7 @@ The app verifies each downloaded archive against a pinned SHA-256 digest before 
 
 ## macOS quick install
 
-macOS 13 or later on Apple Silicon. One command in Terminal:
-
-```bash
-curl -fsSL https://github.com/rmay1er/tinyasr-desktop/releases/latest/download/install.sh | sh
-```
+On Apple Silicon with macOS 13 or later, [build this fork from source](#build-from-source) and copy `build/darwin-arm64/TinyASR Desktop.app` to Applications. Open the app.
 
 Then allow **Microphone** and **Accessibility** when the app asks.
 
@@ -62,7 +58,7 @@ Then allow **Microphone** and **Accessibility** when the app asks.
 The app is not notarized by Apple, so macOS blocks files downloaded with a browser
 ("Apple could not verify…"). Remove the quarantine flag before opening them.
 
-1. Download the `.dmg` from [Releases](https://github.com/rmay1er/tinyasr-desktop/releases/latest), then run:
+1. Download the `.dmg` from [Releases](https://github.com/kowap/tinyasr-desktop/releases), then run:
 
    ```bash
    xattr -d com.apple.quarantine ~/Downloads/tinyasr-desktop-*.dmg
@@ -78,8 +74,6 @@ The app is not notarized by Apple, so macOS blocks files downloaded with a brows
 4. Open the app and allow **Microphone** and **Accessibility** (used to watch the record key and to paste).
 
 The app lives in the menu bar. Click its icon to choose the mode, language and keys.
-
-<sub>Uninstall (settings are kept): <code>curl -fsSL https://github.com/rmay1er/tinyasr-desktop/releases/latest/download/install.sh &#124; sh -s -- --uninstall</code></sub>
 
 ## CLI
 
@@ -101,7 +95,7 @@ An existing `tinyasr` of another program is never overwritten.
 
 ## Privacy
 
-Recognition is fully local. Installing a language downloads a model from [Telegram’s TinyASR repository on Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models). Builds with automatic updates enabled contact GitHub at launch and every 6 hours. A new version applies on the next launch.
+Recognition is fully local. Installing a language downloads a model from [Telegram’s TinyASR repository on Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models). This fork does not check for or install app updates automatically. Click the icon next to the version to open the releases page in your browser.
 
 Settings and downloaded packs are stored under `$XDG_CONFIG_HOME/tinyasr-desktop/` (usually `~/.config/tinyasr-desktop/`) on Linux and `~/Library/Application Support/tinyasr-desktop/` on macOS.
 
@@ -115,15 +109,7 @@ Settings and downloaded packs are stored under `$XDG_CONFIG_HOME/tinyasr-desktop
 
 The tested target is **GNOME 48+ on Wayland, x86-64**. KDE Plasma and Linux ARM64 are untested. Install GTK 4.14 or later and `wl-clipboard`. The transcription CLI also needs `ffmpeg`.
 
-One command installs the latest release, no root needed:
-
-```bash
-curl -fsSL https://github.com/rmay1er/tinyasr-desktop/releases/latest/download/install.sh | sh
-```
-
-Or take the `.deb` or `.rpm` from [Releases](https://github.com/rmay1er/tinyasr-desktop/releases/latest). To build it yourself, see [Build from source](#build-from-source).
-
-<sub>Uninstall (settings are kept): <code>curl -fsSL https://github.com/rmay1er/tinyasr-desktop/releases/latest/download/install.sh &#124; sh -s -- --uninstall</code></sub>
+Install the `.deb` or `.rpm` from [this fork’s releases](https://github.com/kowap/tinyasr-desktop/releases) if available, or [build the packages from source](#build-from-source).
 
 Launch **TinyASR Desktop** from the applications menu after installation. GNOME uses the installed desktop entry to associate permissions and shortcuts with the app.
 
@@ -159,7 +145,7 @@ What differs from macOS:
 
 ## Build from source
 
-Both platforms need Go 1.27.4+, Rust (`cargo`), `git`, `curl`, `gunzip` and a C compiler. On macOS install the Xcode Command Line Tools.
+Both platforms need Go 1.27.5+, Rust (`cargo`), `git`, `curl`, `gunzip` and a C compiler. On macOS install the Xcode Command Line Tools.
 
 ```bash
 go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.18
@@ -173,7 +159,6 @@ Tests: `go test ./...`, and `./e2e/run.sh` for the whole app in a separate headl
 To test an actual Arabic pack download and recognition engine startup in a temporary directory, run `TINYASR_TEST_DOWNLOAD=1 go test -run TestOfficialPack .` after building the engine.
 
 On macOS, without `-sign` the app is signed ad hoc, and macOS asks for permissions again after each rebuild.
-If you publish a fork, change `updates` in `mygo.json` to your own repository and key.
 
 ## License
 
