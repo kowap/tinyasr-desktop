@@ -34,15 +34,15 @@ type take struct {
 	rec     *recorder.Recording
 	cancel  chan struct{} // кнопка в панели отменяет только эту запись
 	started time.Time
-	shown   bool         // звук и поп-овер уже показаны
-	mode    string       // режим на момент начала записи
-	clicked *atomic.Bool // щёлкнули мышью: по словам больше не правим
-	typer   wordTyper    // режим «по словам», иначе nil
-	tapped  bool         // начато касанием, а не удержанием
-	free    bool         // клавиши уже отпущены, а запись идёт до следующего нажатия
+	shown   bool          // звук и поп-овер уже показаны
+	cfg     config.Config // настройки на момент начала записи
+	clicked *atomic.Bool  // щёлкнули мышью: по словам больше не правим
+	typer   wordTyper     // режим «по словам», иначе nil
+	tapped  bool          // начато касанием, а не удержанием
+	free    bool          // клавиши уже отпущены, а запись идёт до следующего нажатия
 }
 
-// run — единственная горутина, владеющая состоянием записи и настройками.
+// run — единственная горутина, владеющая состоянием записи.
 func (a *app) run() {
 	var cur *take
 	var feedback <-chan time.Time
@@ -59,17 +59,8 @@ func (a *app) run() {
 			if cur != nil {
 				cur.shown = true
 				play(a.soundStart)
-				a.over.show(cur.rec.Level, cur.mode == config.ModePreview)
+				a.over.show(cur.rec.Level, cur.cfg.Mode == config.ModePreview)
 			}
-		case lang := <-a.langs:
-			a.cfg.Lang = lang
-			a.save()
-		case mode := <-a.modes:
-			a.cfg.Mode = mode
-			a.save()
-		case keys := <-a.pastes:
-			a.cfg.Paste = keys
-			a.save()
 		case e, ok := <-a.keys.Events:
 			if !ok {
 				if cur != nil {
@@ -98,30 +89,36 @@ func (a *app) run() {
 				a.abort(cur)
 				cur = nil
 			case e.Kind == hotkey.Captured:
-				a.cfg.Keys = e.Codes
-				a.save()
-				mygo.RunOnMain(func() { a.panel.keyCaptured(e.Codes) })
+				mygo.RunOnMain(func() {
+					a.panel.keyCaptured(e.Codes)
+					a.save(a.panel.config())
+				})
 			}
 		}
 	}
 }
 
-func (a *app) begin() *take {
-	mode := a.cfg.Mode
-	var live func(string)
-	var typer wordTyper
-	clicked := new(atomic.Bool)
-	switch mode {
+// Drafts and the final transcript share the settings captured on key down.
+func (t *take) liveUpdate(preview func(string)) func(string) {
+	switch t.cfg.Mode {
 	case config.ModePreview:
-		live = a.over.text
+		return func(text string) { preview(t.cfg.Format.Apply(text, false)) }
 	case config.ModeWords:
-		typer = a.newWordTyper(clicked)
-		live = typer.draft
+		return func(text string) { t.typer.draft(t.cfg.Format.Apply(text, false)) }
+	default:
+		return nil
 	}
-	s, err := asr.Start(a.engine, a.cfg.Lang, live)
+}
+
+func (a *app) begin() *take {
+	t := &take{cfg: *a.cfg.Load(), clicked: new(atomic.Bool), cancel: make(chan struct{}, 1)}
+	if t.cfg.Mode == config.ModeWords {
+		t.typer = a.newWordTyper(t.clicked, t.cfg.Paste)
+	}
+	s, err := asr.Start(a.engine, t.cfg.Lang, t.liveUpdate(a.over.text))
 	if err != nil {
-		if typer != nil {
-			typer.stop()
+		if t.typer != nil {
+			t.typer.stop()
 		}
 		a.fail(err)
 		return nil
@@ -129,23 +126,29 @@ func (a *app) begin() *take {
 	rec, err := recorder.Start(s.Push)
 	if err != nil {
 		s.Abort()
-		if typer != nil {
-			typer.stop()
+		if t.typer != nil {
+			t.typer.stop()
 		}
 		a.fail(err)
 		return nil
 	}
-	cancel := make(chan struct{}, 1)
-	mygo.RunOnMain(func() { a.panel.cancelRecording.Set(cancel) })
+	t.session, t.rec, t.started = s, rec, time.Now()
+	mygo.RunOnMain(func() {
+		a.panel.level = rec.Level
+		a.panel.cancelRecording.Set(t.cancel)
+	})
 	a.status(stateRecording, "")
-	return &take{session: s, rec: rec, cancel: cancel, started: time.Now(), mode: mode, clicked: clicked, typer: typer}
+	return t
 }
 
 func (a *app) stopMic(t *take) {
 	if err := t.rec.Stop(); err != nil {
 		log.Print(err)
 	}
-	mygo.RunOnMain(func() { a.panel.cancelRecording.Set(nil) })
+	mygo.RunOnMain(func() {
+		a.panel.level = nil
+		a.panel.cancelRecording.Set(nil)
+	})
 }
 
 func (a *app) abort(t *take) {
@@ -175,12 +178,7 @@ func (a *app) finish(t *take) {
 		play(a.soundStop)
 		a.over.busy()
 	}
-	text, err := t.session.Finish()
-	if t.typer != nil && err == nil {
-		err = t.typer.finish(text)
-	} else if t.typer != nil {
-		t.typer.stop()
-	}
+	text, err := t.transcript()
 	// Прячем до вставки: она ещё полсекунды ждёт, чтобы вернуть буфер.
 	a.over.hide()
 	if err != nil {
@@ -191,8 +189,8 @@ func (a *app) finish(t *take) {
 		mygo.RunOnMain(func() { a.panel.last.Set(text) })
 	}
 	// В режиме «по словам» текст уже в поле.
-	if t.mode != config.ModeWords && text != "" {
-		if err := a.insert(text, released); err != nil {
+	if t.cfg.Mode != config.ModeWords && text != "" {
+		if err := a.insert(text, released, t.cfg.Paste); err != nil {
 			a.fail(err)
 			return
 		}
@@ -200,8 +198,20 @@ func (a *app) finish(t *take) {
 	a.status(stateIdle, "")
 }
 
-func (a *app) save() {
-	if err := config.Save(a.dir, a.cfg); err != nil {
+func (t *take) transcript() (string, error) {
+	text, err := t.session.Finish()
+	text = t.cfg.Format.Apply(text, true)
+	if t.typer != nil && err == nil {
+		err = t.typer.finish(text)
+	} else if t.typer != nil {
+		t.typer.stop()
+	}
+	return text, err
+}
+
+func (a *app) save(cfg config.Config) {
+	a.cfg.Store(&cfg)
+	if err := config.Save(a.dir, cfg); err != nil {
 		a.fail(err)
 	}
 }

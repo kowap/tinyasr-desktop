@@ -27,7 +27,6 @@ import (
 const (
 	computer    = "computer"
 	audioInputs = "any format ffmpeg can read (ffmpeg must be installed)."
-	monospace   = "monospace"
 
 	// Иначе при первом запуске панель закрыла бы собой вопрос системы.
 	panelAfterPermissions = true
@@ -40,12 +39,6 @@ const (
 	// Отступ панели от края экрана и верхней строки.
 	panelGap = 8
 )
-
-var modeCodes = []string{config.ModeNormal, config.ModePreview, config.ModeWords}
-
-func modeNames() []string {
-	return []string{i18n.T("Обычный", "Standard"), i18n.T("Живой", "Live"), i18n.T("По словам", "By word")}
-}
 
 var pasteCodes = []string{paste.KeysAuto, paste.KeysPlain, paste.KeysShift}
 
@@ -103,31 +96,38 @@ func engineFolder(exe string) string { return filepath.Dir(exe) }
 
 // allow заранее просит разрешение на вставку, чтобы вопрос не всплыл во время диктовки.
 func (a *app) allow() {
-	a.status(stateWarning, i18n.T("Разреши ввод текста в окне системы", "Allow pasting in the system dialog"))
+	a.status(stateWarning, i18n.T("Дозволь введення тексту в системному вікні", "Allow pasting in the system dialog"))
 	if err := paste.Prepare(context.Background()); err != nil {
 		// Не мешает диктовать: текст останется в буфере, а вставка спросит ещё раз.
 		log.Print("разрешение на вставку: ", err)
 	}
-	a.status(stateWarning, i18n.T("Подтверди клавиши записи в окне системы", "Confirm the record keys in the system dialog"))
+	a.status(stateWarning, i18n.T("Підтвердь клавіші запису в системному вікні", "Confirm the record keys in the system dialog"))
 }
 
 // setupTray: GNOME по щелчку открывает только меню, KDE и другие — панель.
 func (a *app) setupTray() {
 	a.tray.OnClick(a.togglePanel)
-	a.tray.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
-		{Label: i18n.T("Настройки", "Settings"), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.RunOnMain(a.showPanel) }},
-		{Type: mygo.MenuItemSeparator},
-		{Label: i18n.T("Выход", "Quit"), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
-	}))
+	a.localizeTray()
+	a.tray.OnMenuWillOpen(a.localizeTray)
 	if err := a.serveShell(); err != nil {
 		log.Print("связь с GNOME Shell: ", err)
 	}
 }
 
+func (a *app) localizeTray() {
+	a.tray.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+		{Label: i18n.T("Налаштування", "Settings"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			mygo.RunOnMain(func() { a.showPanel(); a.panel.settings.Set(true) })
+		}},
+		{Type: mygo.MenuItemSeparator},
+		{Label: i18n.T("Вийти", "Quit"), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+	}))
+}
+
 // insert вставляет распознанный текст в активное поле.
-func (a *app) insert(text string, released time.Time) error {
+func (a *app) insert(text string, released time.Time, keys string) error {
 	time.Sleep(time.Until(released.Add(releaseDelay)))
-	return paste.Text(text, a.cfg.Paste)
+	return paste.Text(text, keys)
 }
 
 func playCommand(path string) (*exec.Cmd, error) {
@@ -244,13 +244,12 @@ var platformCommands = map[string]func(args []string, stdout io.Writer) error{"g
 
 const platformHelp = "  gnome-extension   Add a button to the GNOME top bar\n"
 
-// recordHint — что нажимать. С сочетанием режим «по словам» работает касанием.
-func (p *panel) recordHint() string {
-	keys := p.keysLabel()
-	if modeCodes[p.mode.Get()] == config.ModeWords && strings.Contains(keys, "+") {
-		return i18n.T("Нажми ", "Tap ") + keys + i18n.T(" и говори", " and speak")
+// A combination in word mode is tapped once to start and once to finish.
+func (p *panel) recordAction() string {
+	if modeCodes[p.mode.Get()] == config.ModeWords && strings.Contains(p.keysLabel(), "+") {
+		return i18n.T("Натисни", "Tap")
 	}
-	return i18n.T("Зажми ", "Hold ") + keys + i18n.T(" и говори", " and speak")
+	return i18n.T("Утримуй", "Hold")
 }
 
 // keysLabel — сочетание, как его называет система.
@@ -274,7 +273,7 @@ func triggerLabel(trigger string) string {
 		trigger = trigger[:i] + strings.ToUpper(trigger[i:i+1]) + trigger[i+1:]
 	}
 	if trigger == "" {
-		return i18n.T("не назначены", "not set")
+		return i18n.T("не призначено", "not set")
 	}
 	return trigger
 }
@@ -283,13 +282,10 @@ func (a *app) cancelCapture() {}
 
 // platformSettings — чем вставлять: терминалам нужен Ctrl+Shift+V.
 func (a *app) platformSettings() {
-	ui.Watch(a.panel.paste.Get, func(v, _ string) {
-		go func() { a.pastes <- v }()
-	})
 	ui.Divider()
 	ui.Row().Style(setting).Children(func() {
-		ui.Text(i18n.T("Вставка", "Paste with")).Style(label)
-		a.choice(i18n.T("Вставка", "Paste with"), a.panel.paste, pasteCodes, pasteNames())
+		ui.Text(i18n.T("Вставляти через", "Paste with")).Style(label)
+		a.choice(i18n.T("Вставляти через", "Paste with"), a.panel.paste, pasteCodes, pasteNames())
 	})
 }
 
@@ -302,7 +298,7 @@ func (a *app) shortcut() {
 			}
 		}()
 	}
-	ui.ButtonBase().Label(i18n.T("Изменить сочетание", "Change shortcut")).Style(keyRow).OnClick(click).Children(func() {
+	ui.ButtonBase().Label(i18n.T("Змінити сполучення клавіш", "Change shortcut")).Style(keyRow).OnClick(click).Children(func() {
 		ui.Box().Style(keycap).Children(func() { ui.Text(a.panel.keysLabel).Style(s.FontSize(13)) })
 	})
 }
@@ -330,9 +326,9 @@ type pasteTyper struct {
 	paused         atomic.Bool
 }
 
-func (a *app) newWordTyper(*atomic.Bool) wordTyper {
+func (a *app) newWordTyper(_ *atomic.Bool, keys string) wordTyper {
 	t := &pasteTyper{
-		keys: a.cfg.Paste, fail: a.fail, ready: make(chan struct{}),
+		keys: keys, fail: a.fail, ready: make(chan struct{}),
 		next: make(chan string, 1), quit: make(chan struct{}), done: make(chan error, 1),
 	}
 	// Одну клавишу без модификаторов можно держать: набору она не мешает.
@@ -417,7 +413,7 @@ func (t *pasteTyper) run() error {
 				err = editor.Set(text)
 			}
 			if errors.Is(err, paste.ErrMoved) {
-				err = errors.New(i18n.T("набор остановлен: открыто другое приложение", "typing stopped: another app became active"))
+				err = errors.New(i18n.T("введення зупинено через перехід до іншої програми", "typing stopped: another app became active"))
 			}
 			if err != nil {
 				t.fail(err)

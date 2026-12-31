@@ -17,6 +17,15 @@ import (
 	"tinyasr-desktop/internal/models"
 )
 
+var langCodes = languageCodes()
+
+func speechName(code string) string {
+	if uk := speechNamesUK[code]; uk != "" {
+		return i18n.T(uk, models.Languages[code])
+	}
+	return models.Languages[code]
+}
+
 func languageCodes() []string {
 	codes := slices.Collect(maps.Keys(models.Languages))
 	slices.SortFunc(codes, func(a, b string) int { return strings.Compare(models.Languages[a], models.Languages[b]) })
@@ -66,15 +75,15 @@ func (a *app) installLanguage(code string) {
 			switch {
 			case err == nil:
 				m.revision.Set(m.revision.Peek() + 1)
-				m.message.Set(langNames[code] + i18n.T(" • Установлен", " • Installed"))
+				m.message.Set(speechName(code) + i18n.T(" • Встановлено", " • Installed"))
 			case errors.Is(err, context.Canceled):
-				m.message.Set(i18n.T("Загрузка отменена", "Download cancelled"))
+				m.message.Set(i18n.T("Завантаження скасовано", "Download cancelled"))
 			default:
 				log.Printf("install %s: %v", code, err)
 				m.failed.Set(code)
-				m.message.Set(i18n.T("Ошибка загрузки", "Download failed"))
+				m.message.Set(i18n.T("Помилка завантаження", "Download failed"))
 				if errors.Is(err, models.ErrIntegrity) {
-					m.message.Set(i18n.T("Ошибка проверки", "Integrity check failed"))
+					m.message.Set(i18n.T("Помилка перевірки", "Integrity check failed"))
 				}
 			}
 		})
@@ -98,16 +107,17 @@ func (m *languageManager) close() {
 
 func (a *app) languageView() {
 	p := a.panel
+	ui.Show(func() bool { return p.cancelRecording.Get() != nil }, p.cancelButton)
 	m := &p.languages
 	ui.Row().Style(row).Children(func() {
-		ui.Text(i18n.T("Языки речи", "Speech languages")).Style(heading, grow)
+		ui.Text(i18n.T("Мови диктування", "Speech languages")).Style(heading, grow)
 		ui.Button(i18n.T("Готово", "Done")).OnClick(m.close)
 	})
-	ui.TextInput(m.query).Placeholder(i18n.T("Название или код", "Search by name or code"))
+	ui.TextInput(m.query).Placeholder(i18n.T("Назва або код мови", "Search by name or code"))
 	ui.Show(func() bool { return m.downloading.Get() != "" }, func() {
 		ui.Row().Style(row).Children(func() {
 			ui.Text(func() string { return fmt.Sprintf("%s · %d%%", m.downloading.Get(), m.percent.Get()) }).Style(label)
-			ui.Button(i18n.T("Отмена", "Cancel")).OnClick(func() {
+			ui.Button(i18n.T("Скасувати", "Cancel")).OnClick(func() {
 				if m.cancel != nil {
 					m.cancel()
 				}
@@ -119,26 +129,26 @@ func (a *app) languageView() {
 		ui.Row().Style(row).Children(func() {
 			ui.Text(m.message).Style(label)
 			ui.Show(func() bool { return m.failed.Get() != "" }, func() {
-				ui.Button(i18n.T("Повторить", "Retry")).OnClick(func() { a.installLanguage(m.failed.Peek()) })
+				ui.Button(i18n.T("Повторити", "Retry")).OnClick(func() { a.installLanguage(m.failed.Peek()) })
 			})
 		})
 	})
 	ui.Show(func() bool { return m.confirm.Get() != "" }, func() {
 		ui.Column().Style(card, s.Gap(4)).Children(func() {
 			ui.Text(func() string {
-				return i18n.T("Удалить пакет? ", "Remove pack? ") + packCodes(m.confirm.Get())
+				return i18n.T("Видалити пакет? ", "Remove pack? ") + packCodes(m.confirm.Get())
 			}).Style(s.FontSize(12))
 			ui.Row().Style(row).Children(func() {
-				ui.Button(i18n.T("Отмена", "Cancel")).OnClick(func() { m.confirm.Set("") })
-				ui.Button(i18n.T("Удалить пакет", "Remove pack")).OnClick(func() {
+				ui.Button(i18n.T("Скасувати", "Cancel")).OnClick(func() { m.confirm.Set("") })
+				ui.Button(i18n.T("Видалити пакет", "Remove pack")).OnClick(func() {
 					code := m.confirm.Peek()
 					m.confirm.Set("")
 					m.failed.Set("")
 					if err := models.Remove(a.dir, code, p.lang.Peek()); err != nil {
-						m.message.Set(i18n.T("Не удалось удалить пакет", "Could not remove pack"))
+						m.message.Set(i18n.T("Не вдалося видалити пакет", "Could not remove pack"))
 						return
 					}
-					m.message.Set(i18n.T("Пакет удалён", "Pack removed"))
+					m.message.Set(i18n.T("Пакет видалено", "Pack removed"))
 					m.revision.Set(m.revision.Peek() + 1)
 				})
 			})
@@ -151,7 +161,7 @@ func (a *app) languageView() {
 				q := strings.ToLower(strings.TrimSpace(m.query.Get()))
 				var installed, available []string
 				for _, code := range langCodes {
-					if !strings.Contains(strings.ToLower(langNames[code]+" "+code), q) {
+					if !strings.Contains(strings.ToLower(code+" "+models.Languages[code]+" "+speechNamesUK[code]), q) {
 						continue
 					}
 					if models.Installed(a.dir, code) {
@@ -160,6 +170,9 @@ func (a *app) languageView() {
 						available = append(available, code)
 					}
 				}
+				byName := func(a, b string) int { return strings.Compare(speechName(a), speechName(b)) }
+				slices.SortFunc(installed, byName)
+				slices.SortFunc(available, byName)
 				return append(installed, available...)
 			}, func(code string) string { return code }, a.languageRow)
 		})
@@ -175,13 +188,13 @@ func (a *app) languageRow(code string) {
 		return models.Installed(a.dir, code)
 	}
 	title := func() {
-		ui.Text(langNames[code]).Style(s.FontSize(13))
-		ui.Text(code).Style(langMeta)
+		ui.Text(speechName(code)).Style(s.FontSize(13), s.SingleLine(true)).TooltipTruncated()
+		ui.Text(code).Style(langMeta, s.NoShrink(true))
 	}
 	ui.Row().Style(langRow).Children(func() {
 		ui.Show(installed, func() {
-			use := i18n.T("Выбрать", "Use")
-			ui.ButtonBase().Label(use+" "+langNames[code]).Style(langTitle, hoverRow).OnClick(func() {
+			use := i18n.T("Вибрати", "Use")
+			ui.ButtonBase().Label(use+" "+speechName(code)).Style(langTitle, hoverRow).OnClick(func() {
 				p.lang.Set(code)
 				m.close()
 			}).Children(title)
@@ -190,7 +203,7 @@ func (a *app) languageRow(code string) {
 			}, func() {
 				ui.Show(func() bool { return !models.Bundled(code) && !models.SamePack(code, p.lang.Get()) }, func() {
 					ui.ButtonBase().Style(updateLink).OnClick(func() { m.confirm.Set(code) }).Children(func() {
-						ui.Text(i18n.T("Удалить", "Remove"))
+						ui.Text(i18n.T("Видалити", "Remove"))
 					})
 				})
 			})
@@ -198,7 +211,7 @@ func (a *app) languageRow(code string) {
 			ui.Row().Style(langTitle).Children(title)
 			ui.Show(func() bool { return m.downloading.Get() == "" }, func() {
 				ui.ButtonBase().Style(updateLink).Tooltip(packCodes(code)).OnClick(func() { a.installLanguage(code) }).Children(func() {
-					ui.Text(fmt.Sprintf(i18n.T("Скачать %.0f МБ", "Install %.0f MB"), float64(models.DownloadSize(code))/1e6))
+					ui.Text(fmt.Sprintf(i18n.T("Завантажити %.0f МБ", "Install %.0f MB"), float64(models.DownloadSize(code))/1e6))
 				})
 			})
 		})

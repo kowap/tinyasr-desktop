@@ -49,14 +49,14 @@ func Info(code uint16) Key {
 func (k Key) SideName() string {
 	switch k.Side {
 	case "L":
-		return i18n.T("левый", "left")
+		return i18n.T("ліву", "left")
 	case "R":
-		return i18n.T("правый", "right")
+		return i18n.T("праву", "right")
 	}
 	return ""
 }
 
-// Label — сочетание одной строкой, например "правый ⌥ + правый ⌘".
+// Label — сочетание одной строкой, например "праву ⌥ + праву ⌘".
 func Label(codes []uint16) string {
 	parts := make([]string, len(codes))
 	for i, c := range codes {

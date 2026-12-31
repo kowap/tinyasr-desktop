@@ -240,26 +240,25 @@ def inside():
         if not (left <= x <= left + width and 0 < top - 32 < 20):
             fail("the panel is not under its button")
         step("one click opens the panel under the button")
-        mouse(left + 162, top + 127)  # Manage
-        wait("the language manager", lambda: json.loads(shell(frame))[3] > height + 30, 5)
+        mouse(left + width - 33, top + 32)  # Settings
+        wait("dictation settings", lambda: json.loads(shell(frame))[3] > height + 200, 5)
+        shot("settings")
+        mouse(left + 33, top + 32)  # Back
+        wait("the main panel", lambda: json.loads(shell(frame))[3] == height, 5)
+        mouse(left + width - 97, top + 32)  # Speech language
+        wait("the language manager", lambda: json.loads(shell(frame))[3] > height + 100, 5)
         shot("languages")
-        mouse(left + 267, top + 76)  # Done
-        wait("the settings panel", lambda: json.loads(shell(frame))[3] == height, 5)
-        step("the language manager opens and returns to settings")
-        mouse(left + width - 50, top + 137)
-        time.sleep(1)
-        shot("menu")
         if not panel_shown():
-            fail("the panel closed as its menu opened")
-        mouse(left + 329, top + 218)  # the last language
-        time.sleep(1)
+            fail("the panel closed as the language manager opened")
+        mouse(left + 75, top + 161)  # Ukrainian, the third bundled language
+        wait("selection and return home", lambda: json.loads(shell(frame))[3] == height, 5)
         if not panel_shown():
-            fail("the panel closed after a choice in its menu")
+            fail("the panel closed after choosing a language")
         lang = json.load(open(config + "/config.json"))["lang"]
         shot("chosen")
         if lang != "uk":
             fail("the language was not changed")
-        step(f"the language menu works: {lang}")
+        step(f"the language manager works: {lang}")
         mouse(x, y)
         wait("the panel to close", lambda: not panel_shown(), 5)
         mouse(x, y)

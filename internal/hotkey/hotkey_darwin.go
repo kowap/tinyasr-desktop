@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ebitengine/purego"
 
@@ -70,6 +71,7 @@ func load() {
 // Listener через CGEventTap сообщает о нажатиях выбранного сочетания в канал Events.
 type Listener struct {
 	Events chan Event
+	input  atomic.Uint64
 
 	mu      sync.Mutex
 	codes   []uint16
@@ -79,6 +81,10 @@ type Listener struct {
 	caught  []uint16 // набранное в режиме назначения
 	tap     uintptr
 }
+
+// InputVersion changes on user input that could redirect a pending correction,
+// even after the shortcut was released and the event loop is waiting for ASR.
+func (l *Listener) InputVersion() uint64 { return l.input.Load() }
 
 func New(codes []uint16) *Listener {
 	return &Listener{Events: make(chan Event, 16), codes: codes, pressed: map[uint16]bool{}}
@@ -122,7 +128,7 @@ func (l *Listener) Start() error {
 		// session tap, в начало очереди, только слушаем
 		tap := tapCreate(1, 0, 1, mask, purego.NewCallback(l.handle), 0)
 		if tap == 0 {
-			ready <- errors.New(i18n.T("нет доступа к клавиатуре (Accessibility)", "no keyboard access (Accessibility)"))
+			ready <- errors.New(i18n.T("немає доступу до клавіатури (Доступність)", "no keyboard access (Accessibility)"))
 			return
 		}
 		l.tap = tap
@@ -147,6 +153,9 @@ func (l *Listener) handle(_ uintptr, typ uint32, event, _ uintptr) uintptr {
 	// То, что печатаем сами, не должно считаться нажатой клавишей и отменять запись.
 	if getField(event, fieldSourcePID) == int64(os.Getpid()) {
 		return event
+	}
+	if typ == typeLeftMouse || typ == typeRightMouse || typ == typeKeyDown && getField(event, fieldAutorepeat) == 0 {
+		l.input.Add(1)
 	}
 	if typ == typeLeftMouse || typ == typeRightMouse {
 		l.mu.Lock()

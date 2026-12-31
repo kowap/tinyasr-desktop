@@ -80,7 +80,7 @@ func (l *Listener) bind() (<-chan *dbus.Signal, error) {
 	if c.Version(portal.GlobalShortcuts) == 0 {
 		c.Close()
 		return nil, fmt.Errorf("%s", i18n.T(
-			"рабочий стол не поддерживает глобальные клавиши (нужен GNOME 48+ или KDE Plasma 6)",
+			"середовище не підтримує глобальні сполучення клавіш (потрібна GNOME 48+ або KDE Plasma 6)",
 			"this desktop has no global shortcuts (GNOME 48+ or KDE Plasma 6 is needed)"))
 	}
 	signals, err := c.Signals(portal.GlobalShortcuts)
@@ -99,7 +99,7 @@ func (l *Listener) bind() (<-chan *dbus.Signal, error) {
 		Props portal.Options
 	}
 	res, err := c.Request(ctx, portal.GlobalShortcuts+".BindShortcuts", nil, session, []shortcut{{shortcutID, portal.Options{
-		"description":       dbus.MakeVariant(i18n.T("Держать во время диктовки", "Hold to dictate")),
+		"description":       dbus.MakeVariant(i18n.T("Утримувати для диктування", "Hold to dictate")),
 		"preferred_trigger": dbus.MakeVariant(DefaultTrigger),
 	}}}, "")
 	if err != nil {
@@ -305,5 +305,5 @@ func (l *Listener) Configure() error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%s", i18n.T("открой настройки клавиатуры системы", "open the keyboard settings of your system"))
+	return fmt.Errorf("%s", i18n.T("відкрий системні налаштування клавіатури", "open the keyboard settings of your system"))
 }

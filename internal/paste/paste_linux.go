@@ -69,7 +69,7 @@ func open(ctx context.Context) (*keyboard, error) {
 	if err != nil {
 		c.Close()
 		if errors.Is(err, portal.ErrDenied) {
-			return nil, errors.New(i18n.T("нет разрешения на ввод текста", "no permission to paste text"))
+			return nil, errors.New(i18n.T("немає дозволу на введення тексту", "no permission to paste text"))
 		}
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func open(ctx context.Context) (*keyboard, error) {
 
 func start(ctx context.Context, c *portal.Conn) (*keyboard, error) {
 	if c.Version(portal.RemoteDesktop) == 0 {
-		return nil, errors.New(i18n.T("рабочий стол не разрешает ввод в другие окна", "this desktop does not let apps paste into other windows"))
+		return nil, errors.New(i18n.T("середовище забороняє введення тексту в інші вікна", "this desktop does not let apps paste into other windows"))
 	}
 	session, err := c.Session(ctx, portal.RemoteDesktop)
 	if err != nil {

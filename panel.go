@@ -13,30 +13,25 @@ import (
 
 	"tinyasr-desktop/internal/config"
 	"tinyasr-desktop/internal/i18n"
-	"tinyasr-desktop/internal/models"
 )
 
 const (
-	panelW    = 320
-	panelH    = 250 // начальная, дальше окно подгоняется под содержимое
-	lastRunes = 30  // сколько букв последней диктовки показывать
-	repoURL   = "https://github.com/kowap/tinyasr-desktop"
+	panelW  = 350
+	panelH  = 160 // начальная, дальше окно подгоняется под содержимое
+	repoURL = "https://github.com/kowap/tinyasr-desktop"
 )
 
 var (
-	langCodes = languageCodes()
-	langNames = models.Languages
+	modeCodes = []string{config.ModeNormal, config.ModePreview, config.ModeWords}
 
-	trayIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 7.5v3M5.5 5v8M9 2.5v13M12.5 5.5v7M16 7.5v3"/></svg>`))
-	powerIcon   = lineIcon(`<path d="M9 2.5v6M5.3 4.8a6 6 0 1 0 7.4 0"/>`)
-	downIcon    = lineIcon(`<path d="M5 7l4 4 4-4"/>`)
-	nextIcon    = lineIcon(`<path d="M7 5l4 4-4 4"/>`)
-	refreshIcon = lineIcon(`<path d="M14.5 9a5.5 5.5 0 1 1-1.7-4M13 2v3.2H9.8"/>`)
-	copyIcon    = lineIcon(`<rect x="6.5" y="6.5" width="8.5" height="8.5" rx="2"/><path d="M11.5 4.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v6A1.5 1.5 0 0 0 4 11.5h.5"/>`)
+	gearIcon  = lineIcon(`<path d="M7.4 1.6h3.2l.45 2 1.35.8 2-.6L16 6.5l-1.5 1.4v2.2l1.5 1.4-1.6 2.7-2-.6-1.35.8-.45 2H7.4l-.45-2-1.35-.8-2 .6L2 11.5l1.5-1.4V7.9L2 6.5l1.6-2.7 2 .6 1.35-.8z"/><circle cx="9" cy="9" r="2.55"/>`)
+	globeIcon = lineIcon(`<g stroke-width="1.2"><circle cx="9" cy="9" r="7.2"/><ellipse cx="9" cy="9" rx="3" ry="7.2"/><path d="M2 9h14M3 5.3q6 2.2 12 0M3 12.7q6-2.2 12 0"/></g>`)
+	backIcon  = lineIcon(`<path d="M11.5 3.5 6 9l5.5 5.5"/>`)
+	moreIcon  = lineIcon(`<path d="M3 9h.1M9 9h.1M15 9h.1" stroke-width="2.8"/>`)
+	checkIcon = lineIcon(`<path d="M4 9.5l3 3 7-8" stroke-width="2"/>`)
+	downIcon  = lineIcon(`<path d="M5 7l4 4 4-4"/>`)
+	copyIcon  = lineIcon(`<rect x="6.5" y="6.5" width="8.5" height="8.5" rx="2"/><path d="M11.5 4.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v6A1.5 1.5 0 0 0 4 11.5h.5"/>`)
 )
-
-// githubIcon — mark-github из Octicons (MIT).
-var githubIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>`))
 
 func lineIcon(body string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">` + body + `</svg>`))
@@ -72,19 +67,23 @@ func iconPNG(state trayState) (data []byte, template bool) {
 type panel struct {
 	win *mygo.Window
 
-	message         *ui.Signal[string] // пусто, когда всё в порядке
-	cancelRecording *ui.Signal[chan struct{}]
-	keys            *ui.Signal[[]uint16]
-	capturing       *ui.Signal[bool]
-	mode            *ui.Signal[int]
-	lang            *ui.Signal[string]
-	languages       languageManager
-	// settingsHeight — высота экрана настроек, такой же делается экран языков.
-	settingsHeight float32
-	last           *ui.Signal[string]
-	trigger        *ui.Signal[string] // Linux: сочетание, назначенное системой
-	paste          *ui.Signal[string] // Linux: чем вставлять
-	glass          *ui.Signal[bool]   // Linux: фон за окном размыт
+	message           *ui.Signal[string] // пусто, когда всё в порядке
+	cancelRecording   *ui.Signal[chan struct{}]
+	keys              *ui.Signal[[]uint16]
+	capturing         *ui.Signal[bool]
+	mode              *ui.Signal[int]
+	lang              *ui.Signal[string]
+	languages         languageManager
+	settings          *ui.Signal[bool]
+	interfaceLanguage *ui.Signal[string]
+	systemLanguage    *ui.Signal[string]
+	initial           *ui.Signal[int]
+	period            *ui.Signal[bool]
+	level             func() float32
+	last              *ui.Signal[string]
+	trigger           *ui.Signal[string] // Linux: сочетание, назначенное системой
+	paste             *ui.Signal[string] // Linux: чем вставлять
+	glass             *ui.Signal[bool]   // Linux: фон за окном размыт
 
 	captured time.Time // когда закончилось назначение клавиши
 	opened   int       // сколько раз открывали панель
@@ -92,24 +91,27 @@ type panel struct {
 }
 
 func newPanel(cfg config.Config) *panel {
-	mode := 0
-	for i, code := range modeCodes {
-		if code == cfg.Mode {
-			mode = i
-		}
+	initial := 0
+	if cfg.Lowercase {
+		initial = 1
 	}
 	return &panel{
-		message:         ui.NewSignal(""),
-		cancelRecording: ui.NewSignal[chan struct{}](nil),
-		keys:            ui.NewSignalFunc(cfg.Keys, slices.Equal),
-		capturing:       ui.NewSignal(false),
-		mode:            ui.NewSignal(mode),
-		lang:            ui.NewSignal(cfg.Lang),
-		languages:       newLanguageManager(),
-		last:            ui.NewSignal(""),
-		trigger:         ui.NewSignal(""),
-		paste:           ui.NewSignal(cfg.Paste),
-		glass:           ui.NewSignal(false),
+		message:           ui.NewSignal(""),
+		cancelRecording:   ui.NewSignal[chan struct{}](nil),
+		keys:              ui.NewSignalFunc(cfg.Keys, slices.Equal),
+		capturing:         ui.NewSignal(false),
+		mode:              ui.NewSignal(max(0, slices.Index(modeCodes, cfg.Mode))),
+		settings:          ui.NewSignal(false),
+		interfaceLanguage: ui.NewSignal(cfg.InterfaceLanguage),
+		systemLanguage:    ui.NewSignal("en"),
+		initial:           ui.NewSignal(initial),
+		period:            ui.NewSignal(!cfg.NoPeriod),
+		lang:              ui.NewSignal(cfg.Lang),
+		languages:         newLanguageManager(),
+		last:              ui.NewSignal(""),
+		trigger:           ui.NewSignal(""),
+		paste:             ui.NewSignal(cfg.Paste),
+		glass:             ui.NewSignal(false),
 	}
 }
 
@@ -136,6 +138,8 @@ func (a *app) togglePanel() {
 	p.win = a.newPanelWindow()
 	p.win.OnClosed(func() {
 		p.win = nil
+		p.settings.Set(false)
+		p.languages.close()
 		// Иначе следующий нажатый модификатор молча стал бы клавишей записи.
 		if p.capturing.Peek() {
 			p.capturing.Set(false)
@@ -145,126 +149,51 @@ func (a *app) togglePanel() {
 }
 
 var (
-	box     = s.Of(s.Width(panelW), s.Padding(12), s.Gap(10))
-	row     = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10))
-	card    = s.Of(s.Padding(4), s.Radius(10), s.Background(s.RGBA(127, 127, 127, 0.12)))
-	setting = s.Of(row, s.Padding(5))
+	box     = s.Of(s.Width(panelW), s.NoShrink(true), s.PaddingX(18), s.PaddingY(16), s.FontSize(14))
+	row     = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(9))
+	card    = s.Of(s.Padding(4), s.Radius(10), s.Background(s.RGBA(127, 127, 127, 0.1)))
+	setting = s.Of(row, s.MinHeight(44))
 	grow    = s.Grow(1)
-	label   = s.Of(s.Grow(1), s.Padding(6))
-	heading = s.Of(s.FontSize(14), s.FontWeight(s.Bold))
-	hint    = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	label   = s.Of(grow, s.FontWeight(500))
+	heading = s.Of(s.FontSize(16), s.FontWeight(s.Semibold))
+	hint    = s.Of(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 
-	badge = s.Of(s.Width(34), s.Height(34), s.Radius(10), s.Align(s.Center), s.Justify(s.Center),
-		s.Background(s.RGBA(10, 132, 255, 0.18)), s.TextColor(s.Palette.Accent))
-	iconButton = s.Of(s.Width(28), s.Height(28), s.Radius(8), s.Align(s.Center), s.Justify(s.Center),
-		s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.RGBA(127, 127, 127, 0.2)), s.TextColor(s.Palette.Text)))
-	picker = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Padding(4), s.Radius(8),
-		s.Hover(s.Background(s.RGBA(127, 127, 127, 0.2))))
-	keyRow = s.Of(s.Direction(s.Horizontal), s.Gap(4), s.Padding(2), s.Radius(8),
-		s.Hover(s.Background(s.RGBA(127, 127, 127, 0.2))))
+	badge      = s.Of(s.Width(33), s.Height(33), s.Radius(10), s.Align(s.Center), s.Justify(s.Center))
+	iconButton = s.Of(s.Width(31), s.Height(31), s.Radius(16), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(s.RGBA(128, 128, 128, 0.09)), hoverRow)
+	picker     = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Padding(4), s.Radius(8), hoverRow)
+	keyRow     = s.Of(s.Direction(s.Horizontal), s.Gap(3), s.Padding(2), s.Radius(8), hoverRow)
 	updateLink = s.Of(s.Padding(3), s.Radius(6), s.FontSize(11), s.TextColor(s.Palette.Accent),
 		s.Hover(s.Background(s.RGBA(10, 132, 255, 0.18))))
-	keycap = s.Of(s.Direction(s.Horizontal), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Gap(4),
-		s.Padding(5), s.Radius(6), s.Background(s.RGBA(127, 127, 127, 0.18)),
-		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong))
-	side     = s.Of(s.FontSize(9), s.TextColor(s.Palette.TextMuted))
-	version  = s.Of(s.Font(monospace), s.FontSize(10), s.TextColor(s.Palette.TextMuted))
-	repoLink = s.Of(s.Width(24), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
-		s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.RGBA(127, 127, 127, 0.2)), s.TextColor(s.Palette.Text)))
+	keycap = s.Of(s.Direction(s.Horizontal), s.Height(23), s.Align(s.Center), s.Justify(s.Center), s.Gap(4),
+		s.PaddingX(6), s.Radius(6), s.Background(s.RGBA(127, 127, 127, 0.1)),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontWeight(s.Semibold), s.FontSize(13))
+	side = s.FontSize(12)
 )
 
-// iconBtn — кнопка из одного значка; name читает VoiceOver.
 func iconBtn(icon *ui.SVG, name string, click func()) {
 	ui.ButtonBase().Label(name).Tooltip(name).Style(iconButton).OnClick(click).Children(func() {
-		ui.Icon(icon).Style(s.Width(16), s.Height(16))
+		ui.Icon(icon).Style(s.Width(18), s.Height(18))
 	})
 }
 
-// choice — выбор из списка. Открывает системное меню: оно стеклянное, как
-// панель, в отличие от выпадающего списка native UI.
-func (a *app) choice(name string, value *ui.Signal[string], codes []string, names map[string]string) {
-	p := a.panel
-	click := func() {
-		items := make([]*mygo.MenuItem, 0, len(codes))
-		for _, code := range codes {
-			items = append(items, &mygo.MenuItem{
-				Label:   names[code],
-				Type:    mygo.MenuItemRadio,
-				Checked: value.Peek() == code,
-				Click: func(*mygo.MenuItem, *mygo.Window) {
-					mygo.RunOnMain(func() { value.Set(code) })
-				},
-			})
-		}
-		menu, win := mygo.NewMenu(items), p.win
-		// Popup ждёт закрытия меню, поэтому не из обработчика клика.
-		go mygo.RunOnMain(func() {
-			p.menuOpen = true
-			menu.Popup(win)
-			p.menuOpen = false
-			a.menuClosed()
-		})
+func (p *panel) locale() string {
+	if lang := p.interfaceLanguage.Get(); lang != "" {
+		return lang
 	}
-	ui.ButtonBase().Label(name).Style(picker).OnClick(click).Children(func() {
-		ui.Text(func() string {
-			code := value.Get()
-			return names[code]
-		})
-		ui.Icon(downIcon).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
-	})
+	return p.systemLanguage.Get()
 }
 
-// langButton показывает выбранный язык и открывает экран языков.
-func (a *app) langButton() {
-	p := a.panel
-	click := func() { p.languages.open.Set(true) }
-	ui.ButtonBase().Label(i18n.T("Язык", "Language")).Style(picker).OnClick(click).Children(func() {
-		ui.Text(func() string { return langNames[p.lang.Get()] })
-		ui.Icon(nextIcon).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
-	})
+func (p *panel) format() config.Format {
+	return config.Format{Lowercase: p.initial.Get() == 1, NoPeriod: !p.period.Get()}
 }
 
-// header — значок, название, состояние и выход.
-func (p *panel) header() {
-	ui.Row().Style(row).Children(func() {
-		ui.Column().Style(badge).Children(func() {
-			p.badgeWave()
-		})
-		ui.Column().Style(grow, s.Gap(1)).Children(func() {
-			ui.Text("TinyASR Desktop").Style(heading)
-			ui.Show(func() bool { return p.cancelRecording.Get() != nil }, func() {
-				label := i18n.T("Отменить запись", "Cancel recording")
-				ui.ButtonBase().Label(label).OnClick(func() {
-					select {
-					case p.cancelRecording.Peek() <- struct{}{}:
-					default:
-					}
-				}).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(2), s.Background(s.Palette.Danger))
-						ui.Text(label).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
-					})
-				})
-			}, func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-					ui.Box().Style(s.Dynamic(func() s.Attr {
-						color := s.Palette.Success
-						if p.message.Get() != "" {
-							color = s.Palette.Warning
-						}
-						return s.Of(s.Width(6), s.Height(6), s.Radius(3), s.Background(color))
-					}))
-					ui.Text(func() string {
-						if m := p.message.Get(); m != "" {
-							return m
-						}
-						return p.recordHint()
-					}).Style(hint, grow)
-				})
-			})
-		})
-		iconBtn(powerIcon, i18n.T("Выход", "Quit"), mygo.App.Quit)
-	})
+// Captured keys can arrive after the window closes, so their handler saves them directly.
+func (p *panel) config() config.Config {
+	return config.Config{
+		Keys: p.keys.Peek(), Lang: p.lang.Get(), Mode: modeCodes[p.mode.Get()], Paste: p.paste.Get(),
+		InterfaceLanguage: p.interfaceLanguage.Get(), Format: p.format(),
+	}
 }
 
 func (a *app) panelView() {
@@ -274,19 +203,25 @@ func (a *app) panelView() {
 	c.Root().Style(s.Background(s.Transparent))
 	vibrant := c.Vibrancy()
 
-	ui.Watch(p.mode.Get, func(v, _ int) {
-		go func() { a.modes <- modeCodes[v] }()
+	// One writer for the entire snapshot, even while waiting for keyboard access.
+	first := true
+	ui.Effect(func() {
+		cfg := p.config()
+		if !first {
+			a.save(cfg)
+		}
+		first = false
 	})
-	ui.Watch(p.lang.Get, func(v, _ string) {
-		go func() { a.langs <- v }()
-	})
-	// Esc при назначении клавиши отменяет назначение, а не закрывает панель.
 	ui.Shortcut(0, ui.KeyEscape, func() {
-		if p.languages.open.Peek() {
-			p.languages.close()
+		if p.capturing.Peek() || time.Since(p.captured) < 300*time.Millisecond {
 			return
 		}
-		if !p.capturing.Peek() && time.Since(p.captured) > 300*time.Millisecond && p.win != nil {
+		switch {
+		case p.languages.open.Peek():
+			p.languages.close()
+		case p.settings.Peek():
+			p.settings.Set(false)
+		case p.win != nil:
 			p.win.Close()
 		}
 	})
@@ -297,66 +232,81 @@ func (a *app) panelView() {
 		}
 		return s.Of(box, p.background())
 	})).Children(func() {
-		// Оба экрана одной высоты: иначе окно меняет размер и дёргается.
-		ui.Show(p.languages.open, func() {
-			ui.Column().Style(s.Gap(10), s.Height(p.settingsHeight)).Children(a.languageView)
-		}, func() {
-			main := ui.Column().Style(s.Gap(10))
-			main.Children(func() {
-				p.header()
-				a.settingsView()
-			})
-			size := main.Size()
-			ui.Watch(func() float32 { return size.Get().Height }, func(height, _ float32) {
-				if height > 0 {
-					p.settingsHeight = height
-				}
+		ui.DynamicOn(p.locale, func(code string) {
+			i18n.Set(code)
+			ui.Show(p.languages.open, func() {
+				ui.Column().Style(s.Gap(10), s.Height(390)).Children(a.languageView)
+			}, func() {
+				ui.Show(p.settings, a.settingsView, p.home)
 			})
 		})
 	})
 	a.fitPanel(content)
 }
 
-func (a *app) settingsView() {
-	p := a.panel
-	ui.Segmented(p.mode, modeNames()...).
-		FillEqually().Label(i18n.T("Режим", "Mode"))
-	ui.Column().Style(card).Children(func() {
-		ui.Row().Style(setting).Children(func() {
-			ui.Text(i18n.T("Язык", "Language")).Style(label)
-			a.langButton()
+func (p *panel) home() {
+	ui.Row().Style(row).Children(func() {
+		ui.Column().Style(badge).Draw(func(dc *ui.Painter, r ui.Rect) {
+			dc.FillGradient(r, ui.LinearGradient{From: s.RGB(66, 180, 255), To: s.RGB(44, 60, 230), Angle: 145}, 10)
+		}).Children(p.badgeWave)
+		ui.Text("TinyASR").Style(heading, s.FontSize(17), grow)
+		ui.ButtonBase().Label(i18n.T("Мова диктування", "Speech language")).Style(picker).
+			OnClick(func() { p.languages.open.Set(true) }).Children(func() {
+			ui.Icon(globeIcon).Style(s.Width(15), s.Height(15))
+			ui.Text(func() string { return speechName(p.lang.Get()) }).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.MaxWidth(109), s.MaxLines(1)).TooltipTruncated()
+			ui.Icon(downIcon).Style(s.Width(14), s.Height(14))
 		})
-		ui.Divider()
-		ui.Row().Style(setting).Children(func() {
-			ui.Text(i18n.T("Клавиши записи", "Record keys")).Style(label)
-			a.shortcut()
-		})
-		a.platformSettings()
+		iconBtn(gearIcon, i18n.T("Налаштування", "Settings"), func() { p.settings.Set(true) })
+	})
+	ui.Column().Style(s.PaddingTop(18), s.Align(s.Center), s.Gap(8)).Children(func() {
+		p.waveform()
+		p.recordControl()
 	})
 	ui.Show(func() bool { return p.last.Get() != "" }, func() {
-		ui.Column().Style(card).Children(func() {
-			ui.Row().Style(setting).Children(func() {
-				ui.Text(func() string {
-					if r := []rune(p.last.Get()); len(r) > lastRunes {
-						return string(r[:lastRunes]) + "…"
-					}
-					return p.last.Get()
-				}).Style(label)
-				iconBtn(copyIcon, i18n.T("Копировать", "Copy"), func() { mygo.Clipboard.WriteText(p.last.Peek()) })
+		ui.Box().Style(s.Height(17))
+		ui.Divider()
+		ui.Row().Style(row, s.PaddingTop(8)).Children(func() {
+			ui.Text(p.last).Style(label, s.Basis(0), s.MaxLines(1))
+			copied := ui.NewSignal(false)
+			ui.Show(copied, func() {
+				ui.Box().Style(iconButton).Children(func() {
+					ui.Icon(checkIcon).Style(s.Width(17), s.Height(17), s.TextColor(s.Palette.Success))
+				})
+			}, func() {
+				iconBtn(copyIcon, i18n.T("Копіювати", "Copy"), func() {
+					ui.Current().WriteClipboard(p.last.Peek())
+					copied.Set(true)
+					ui.Current().After(time.Second, func() { copied.Set(false) })
+				})
 			})
 		})
 	})
-	ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-		ui.Text("tinyasr-desktop v" + mygo.App.Version()).Style(version)
-		releases := i18n.T("Открыть релизы на GitHub", "View releases on GitHub")
-		openReleases := func() { go mygo.Shell.OpenExternal(repoURL + "/releases") }
-		ui.ButtonBase().Label(releases).Tooltip(releases).Style(repoLink, s.Width(18), s.Height(18)).OnClick(openReleases).Children(func() {
-			ui.Icon(refreshIcon).Style(s.Width(10), s.Height(10))
+}
+
+func (p *panel) recordControl() {
+	ui.Show(func() bool { return p.cancelRecording.Get() != nil }, p.cancelButton, func() {
+		ui.Show(func() bool { return p.message.Get() != "" }, func() {
+			ui.Text(p.message).Style(s.TextAlign(s.Center), s.FontSize(13), s.TextColor(s.Palette.Warning))
+		}, func() {
+			ui.Row().Style(row, s.Gap(6), s.Justify(s.Center)).Children(func() {
+				ui.Text(p.recordAction)
+				ui.Box().Style(keycap).Children(func() { ui.Text(p.keysLabel).Style(s.MaxLines(1)) })
+				ui.Text(i18n.T("і говори", "and speak"))
+			})
 		})
-		ui.Box().Style(grow)
-		click := func() { go mygo.Shell.OpenExternal(repoURL) }
-		ui.ButtonBase().Label(i18n.T("Репозиторий на GitHub", "GitHub repository")).Tooltip(i18n.T("Открыть на GitHub", "Open on GitHub")).Style(repoLink).OnClick(click).Children(func() {
-			ui.Icon(githubIcon).Style(s.Width(14), s.Height(14))
-		})
+	})
+}
+
+func (p *panel) cancelButton() {
+	name := i18n.T("Скасувати запис", "Cancel recording")
+	ui.ButtonBase().Label(name).Style(row, s.Justify(s.Center), s.Height(23), s.Radius(8),
+		s.PaddingX(8), hoverRow).OnClick(func() {
+		select {
+		case p.cancelRecording.Peek() <- struct{}{}:
+		default:
+		}
+	}).Children(func() {
+		ui.Box().Style(s.Width(9), s.Height(9), s.Radius(2), s.Background(s.Palette.Danger))
+		ui.Text(name).Style(s.FontWeight(500))
 	})
 }

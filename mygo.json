@@ -6,10 +6,11 @@
   "icon": "icon.png",
   "resources": ["LICENSE", "THIRD_PARTY_LICENSES"],
   "macos": {
+    "signingIdentity": "TinyASR Desktop Local Signing",
     "entitlements": "entitlements.plist",
     "infoPlist": {
       "LSUIElement": true,
-      "NSMicrophoneUsageDescription": "Records your voice to transcribe it on this Mac. Запись голоса для расшифровки на этом Mac."
+      "NSMicrophoneUsageDescription": "Records your voice to transcribe it on this Mac. Запис голосу для розпізнавання мовлення на цьому Mac."
     }
   },
   "linux": {

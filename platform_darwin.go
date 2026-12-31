@@ -17,7 +17,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tinyasr-desktop/internal/caret"
-	"tinyasr-desktop/internal/config"
 	"tinyasr-desktop/internal/hotkey"
 	"tinyasr-desktop/internal/i18n"
 	"tinyasr-desktop/internal/paste"
@@ -27,17 +26,10 @@ const (
 	computer    = "Mac"
 	audioInputs = `wav, m4a, mp3, aiff, caf, flac, mp4.
             Other formats (for example ogg) need ffmpeg installed.`
-	monospace = "Menlo"
 
 	// При первом запуске панель открывается сразу.
 	panelAfterPermissions = false
 )
-
-var modeCodes = []string{config.ModeNormal, config.ModePreview, config.ModeWords}
-
-func modeNames() []string {
-	return []string{i18n.T("Обычный", "Standard"), i18n.T("Живой", "Live"), i18n.T("По словам", "By word")}
-}
 
 // prepare вызывается до запуска интерфейса. false — запускаться не нужно.
 func (a *app) prepare() bool { return true }
@@ -57,7 +49,7 @@ func (a *app) allow() {
 		}
 	}
 	for !permissionflow.Allowed(permissionflow.Accessibility) {
-		a.status(stateWarning, i18n.T("Выдай доступ Accessibility в настройках", "Allow Accessibility access in Settings"))
+		a.status(stateWarning, i18n.T("Надай доступ у розділі «Доступність» у Системних параметрах", "Allow Accessibility access in Settings"))
 		time.Sleep(2 * time.Second)
 	}
 }
@@ -65,7 +57,7 @@ func (a *app) allow() {
 func (a *app) setupTray() { a.tray.OnClick(a.togglePanel) }
 
 // insert вставляет распознанный текст в активное поле.
-func (a *app) insert(text string, _ time.Time) error { return paste.Text(text) }
+func (a *app) insert(text string, _ time.Time, _ string) error { return paste.Text(text) }
 
 func playCommand(path string) (*exec.Cmd, error) { return exec.Command("afplay", path), nil }
 
@@ -86,17 +78,23 @@ func overlayWidth(live bool) int {
 func overlayPosition(width int) (x, y int) {
 	var top, bottom int
 	if r, ok := caret.Find(); ok {
-		x, top, bottom = int(r.X), int(r.Y), int(r.Y+r.H)
+		x, top, bottom = int(r.X+r.W/2), int(r.Y), int(r.Y+r.H)
 	} else {
 		p := mygo.Screen.CursorScreenPoint()
 		x, top, bottom = p.X, p.Y, p.Y+16
 	}
 	area := mygo.Screen.DisplayNearestPoint(mygo.Point{X: x, Y: top}).WorkArea
-	y = top - overlayH - overlayGap
+	return placeOverlay(area, width, x, top, bottom)
+}
+
+// The transparent window margin is already part of the visible gap.
+func placeOverlay(area mygo.Rectangle, width, center, top, bottom int) (int, int) {
+	x := center - width/2
+	y := top - overlayH - overlayGap + margin
 	if y < area.Y {
-		y = bottom + overlayGap
+		y = bottom + overlayGap - margin
 	}
-	return max(area.X, min(x-margin, area.X+area.Width-width)), y
+	return max(area.X, min(x, area.X+area.Width-width)), max(area.Y, min(y, area.Y+area.Height-overlayH))
 }
 
 func (a *app) newPanelWindow() *mygo.Window {
@@ -126,10 +124,7 @@ func panelTheme(*ui.Context) {}
 // background — фон, если система не рисует стекло.
 func (p *panel) background() s.Attr { return s.Background(s.Palette.Surface) }
 
-// recordHint — что нажимать.
-func (p *panel) recordHint() string {
-	return i18n.T("Зажми ", "Hold ") + p.keysLabel() + i18n.T(" и говори", " and speak")
-}
+func (p *panel) recordAction() string { return i18n.T("Утримуй", "Hold") }
 
 // keysLabel — сочетание одной строкой.
 func (p *panel) keysLabel() string { return hotkey.Label(p.keys.Get()) }
@@ -156,16 +151,20 @@ func (a *app) shortcut() {
 		p.capturing.Set(true)
 		a.keys.Capture()
 	}
-	ui.ButtonBase().Label(i18n.T("Изменить сочетание", "Change shortcut")).Style(keyRow).OnClick(click).Children(func() {
+	ui.ButtonBase().Label(i18n.T("Змінити сполучення клавіш", "Change shortcut")).Style(keyRow).OnClick(click).Children(func() {
 		ui.Show(p.capturing.Get, func() {
-			ui.Box().Style(keycap).Children(func() { ui.Text(i18n.T("Нажми…", "Press keys…")).Style(hint) })
+			ui.Box().Style(keycap).Children(func() { ui.Text(i18n.T("Натисни клавіші…", "Press keys…")).Style(hint) })
 		})
 		ui.Show(func() bool { return !p.capturing.Get() }, func() {
 			ui.For(p.keys, func(code uint16) uint16 { return code }, func(code uint16) {
 				k := hotkey.Info(code)
 				ui.Box().Style(keycap).Children(func() {
 					if k.Side != "" {
-						ui.Text(k.SideName()).Style(side)
+						name := i18n.T("Права", "Right")
+						if k.Side == "L" {
+							name = i18n.T("Ліва", "Left")
+						}
+						ui.Text(name).Style(side)
 					}
 					ui.Text(k.Symbol).Style(s.FontSize(13))
 				})
@@ -190,30 +189,40 @@ func convert(path, out string) error {
 // liveTyper печатает прямо во время записи: клавиша записи набору не мешает.
 type liveTyper func(string)
 
-func (t liveTyper) draft(text string) { t(text) }
-func (liveTyper) start()              {}
-func (liveTyper) finish(string) error { return nil }
-func (liveTyper) pause()              {}
-func (liveTyper) stop()               {}
+func (t liveTyper) draft(text string)         { t(text) }
+func (liveTyper) start()                      {}
+func (t liveTyper) finish(final string) error { t(final); return nil }
+func (liveTyper) pause()                      {}
+func (liveTyper) stop()                       {}
 
 // newWordTyper держит в поле текущий черновик: стирает разошедшийся хвост и допечатывает.
-func (a *app) newWordTyper(stop *atomic.Bool) wordTyper {
+func (a *app) newWordTyper(stop *atomic.Bool, _ string) wordTyper {
+	input := a.keys.InputVersion()
+	interrupted := func() bool { return stop.Load() || a.keys.InputVersion() != input }
 	var typed []rune
 	return liveTyper(func(draft string) {
 		next := []rune(draft)
 		// После щелчка курсор мог уехать, и стирание задело бы чужой текст.
-		if stop.Load() || len(next) == 0 {
+		if interrupted() || len(next) == 0 {
 			return
 		}
 		same := 0
 		for same < len(typed) && same < len(next) && typed[same] == next[same] {
 			same++
 		}
+		if same == len(typed) && same == len(next) {
+			return
+		}
 		if err := paste.Erase(len(typed) - same); err != nil {
+			stop.Store(true)
 			a.fail(err)
 			return
 		}
+		if interrupted() {
+			return
+		}
 		if err := paste.Type(string(next[same:])); err != nil {
+			stop.Store(true)
 			a.fail(err)
 			return
 		}

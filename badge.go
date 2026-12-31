@@ -97,7 +97,50 @@ func (p *panel) badgeWave() {
 		for i := range restHeights {
 			h := float32(waveAnims[current](t, i)+1.8) * k // 1.8 — скруглённые концы
 			bar := ui.Rect{X: r.X + (1.1+3.5*float32(i))*k, Y: r.Y + (r.H-h)/2, W: 1.8 * k, H: h}
-			dc.Fill(bar, s.Palette.Accent, 0.9*k)
+			dc.Fill(bar, s.RGB(255, 255, 255), 0.9*k)
+		}
+	})
+}
+
+// waveform rests between recordings. Only an active take needs a frame loop.
+func (p *panel) waveform() {
+	heights := [...]float32{
+		3, 5, 8, 16, 11, 5, 8, 15, 24, 16, 9, 6, 12, 18, 10, 6, 13, 22, 30, 20, 12, 16,
+		28, 37, 26, 18, 11, 6, 11, 17, 10, 7, 13, 22, 28, 19, 9, 5, 10, 14, 8, 4, 6, 4, 3,
+	}
+	var current float32
+	var phase float64
+	canvas := ui.Box().Style(s.Width(244), s.Height(38)).Draw(func(dc *ui.Painter, r ui.Rect) {
+		from, to := s.RGB(27, 144, 239), s.RGB(0, 169, 193)
+		if dc.Theme().Dark {
+			from, to = s.RGB(71, 178, 255), s.RGB(87, 238, 255)
+		}
+		for i, h := range heights {
+			t := float32(i) / float32(len(heights)-1)
+			if p.level != nil {
+				motion := float32(0.7 + 0.3*math.Sin(phase*12-float64(i)*0.75))
+				h = min(r.H, 3+current*(h+8)*motion)
+			}
+			fade := min(1, 0.4+min(t, 1-t)*3)
+			color := from.Mix(to, min(1, t*1.8)).Alpha(fade)
+			dc.Fill(ui.Rect{X: r.X + t*(r.W-3), Y: r.Y + (r.H-h)/2, W: 3, H: h}, color, 1.5)
+		}
+	})
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		if p.level == nil {
+			return false
+		}
+		phase += f.Delta.Seconds()
+		current += (p.level() - current) * 0.35
+		canvas.Repaint()
+		return true
+	})
+	ui.Effect(func() {
+		if p.cancelRecording.Get() != nil {
+			loop.Start()
+		} else {
+			current = 0
+			canvas.Repaint()
 		}
 	})
 }

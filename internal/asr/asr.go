@@ -40,7 +40,7 @@ func Start(dir, lang string, live func(draft string)) (*Session, error) {
 		return nil, err
 	}
 	if !models.Installed(userDir, lang) {
-		return nil, fmt.Errorf("language %q is not installed. Open Language in TinyASR Desktop", lang)
+		return nil, fmt.Errorf(i18n.T("мову %q не встановлено. Відкрий список мов у TinyASR Desktop", "language %q is not installed. Open Language in TinyASR Desktop"), lang)
 	}
 	s := &Session{
 		chunks: make(chan []byte, 8192),
@@ -66,7 +66,7 @@ func Start(dir, lang string, live func(draft string)) (*Session, error) {
 		return nil, err
 	}
 	if err := s.cmd.Start(); err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("движок не запустился, выполни engine/build.sh", "the engine did not start, run engine/build.sh"), err)
+		return nil, fmt.Errorf("%s: %w", i18n.T("рушій не запустився, виконай engine/build.sh", "the engine did not start, run engine/build.sh"), err)
 	}
 	go s.feed(stdin)
 	go s.collect(stdout, live)

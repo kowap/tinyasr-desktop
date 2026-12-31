@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -22,11 +23,8 @@ import (
 type app struct {
 	engine string // папка с движком внутри приложения
 	dir    string
-	cfg    config.Config
+	cfg    atomic.Pointer[config.Config] // immutable snapshots, written on the UI thread
 	keys   *hotkey.Listener
-	langs  chan string
-	modes  chan string
-	pastes chan string
 	tray   *mygo.Tray
 	over   *overlay
 
@@ -62,7 +60,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	a := &app{engine: engine, dir: dir, cfg: cfg, keys: hotkey.New(cfg.Keys), langs: make(chan string, 1), modes: make(chan string, 1), pastes: make(chan string, 1), panel: newPanel(cfg)}
+	a := &app{engine: engine, dir: dir, keys: hotkey.New(cfg.Keys), panel: newPanel(cfg)}
+	a.cfg.Store(&cfg)
 	if !a.prepare() {
 		return
 	}
@@ -78,11 +77,15 @@ func main() {
 		log.Print(err)
 	}
 
+	mygo.App.SetLanguages("en", "uk")
 	mygo.App.OnReady(func() {
 		mygo.App.Dock.Hide()
-		if langs := mygo.App.PreferredLanguages(); len(langs) > 0 {
-			i18n.Russian = strings.HasPrefix(langs[0], "ru")
+		followSystem := func(string) {
+			a.panel.systemLanguage.Set(i18n.System(mygo.App.PreferredLanguages()))
+			i18n.Set(a.panel.locale())
 		}
+		followSystem("")
+		mygo.App.OnLocaleChanged(followSystem)
 		a.panel.message.Set(i18n.T("Запуск…", "Starting…"))
 		if err := a.buildTray(); err != nil {
 			log.Fatal(err)

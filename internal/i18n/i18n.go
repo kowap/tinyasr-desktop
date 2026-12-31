@@ -1,13 +1,31 @@
-// Package i18n выбирает язык интерфейса: русский или английский.
+// Package i18n selects the interface language independently of the speech model.
 package i18n
 
-// Russian ставится один раз при запуске по языку системы.
-var Russian bool
+import (
+	"strings"
+	"sync/atomic"
+)
 
-// T возвращает строку на языке интерфейса.
-func T(ru, en string) string {
-	if Russian {
-		return ru
+// Recording and permission callbacks also read the current language.
+var ukrainian atomic.Bool
+
+func System(preferred []string) string {
+	for _, tag := range preferred {
+		base, _, _ := strings.Cut(strings.ReplaceAll(strings.ToLower(tag), "_", "-"), "-")
+		if base == "uk" || base == "en" {
+			return base
+		}
+	}
+	return "en"
+}
+
+func Set(language string) {
+	ukrainian.Store(language == "uk")
+}
+
+func T(uk, en string) string {
+	if ukrainian.Load() {
+		return uk
 	}
 	return en
 }

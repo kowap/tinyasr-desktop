@@ -22,9 +22,11 @@ const (
 )
 
 type Config struct {
-	Keys []uint16 `json:"keys"` // коды клавиш, которые надо держать вместе
-	Lang string   `json:"lang"`
-	Mode string   `json:"mode"`
+	Format
+	InterfaceLanguage string   `json:"interfaceLanguage,omitempty"` // empty follows the system
+	Keys              []uint16 `json:"keys"`                        // коды клавиш, которые надо держать вместе
+	Lang              string   `json:"lang"`
+	Mode              string   `json:"mode"`
 	// Paste — чем вставлять текст в Linux: пусто (само), ctrl-v или ctrl-shift-v.
 	Paste string `json:"paste,omitempty"`
 	Key   uint16 `json:"key,omitempty"` // старый формат: одна клавиша
@@ -50,6 +52,9 @@ func Load(dir string) (Config, error) {
 		return c, err
 	}
 	err = json.Unmarshal(b, &c)
+	if c.InterfaceLanguage != "uk" && c.InterfaceLanguage != "en" {
+		c.InterfaceLanguage = ""
+	}
 	if c.Mode != ModePreview && c.Mode != ModeWords {
 		c.Mode = ModeNormal
 	}

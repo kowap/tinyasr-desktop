@@ -105,3 +105,25 @@ func TestAutoRepeatCannotRestartCancelledHold(t *testing.T) {
 		t.Fatal("auto-repeat restarted the recording")
 	}
 }
+
+func TestPendingCorrectionDetectsInputAfterRelease(t *testing.T) {
+	original := getField
+	t.Cleanup(func() { getField = original })
+	getField = func(_ uintptr, field uint32) int64 {
+		if field == fieldKeycode {
+			return 122
+		}
+		return 0
+	}
+	l := New([]uint16{122})
+	l.handle(0, typeKeyDown, 0, 0)
+	start := l.InputVersion()
+	l.handle(0, typeKeyUp, 0, 0)
+	if start != l.InputVersion() {
+		t.Fatal("key release interrupted typing")
+	}
+	l.handle(0, typeLeftMouse, 0, 0)
+	if start == l.InputVersion() {
+		t.Fatal("mouse input after key release was ignored")
+	}
+}

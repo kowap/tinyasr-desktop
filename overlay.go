@@ -6,13 +6,12 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"tinyasr-desktop/internal/i18n"
 )
 
 // «Поп»: пузырёк вверх на старте, вниз на стопе.
@@ -46,18 +45,17 @@ func play(path string) {
 }
 
 const (
-	// Окно больше капсулы: запас под тень и пружину.
-	// Окно больше капсулы на margin с каждой стороны: запас под пружину.
-	margin     = 10
-	overlayH   = 44
-	pillH      = 24
-	pillW      = 80  // только волна
-	livePillW  = 320 // волна и текст
-	waveW      = pillW - 22
-	liveRunes  = 32 // сколько последних букв текста помещается рядом с волной
-	overlayGap = 2
+	margin     = 10 // transparent padding around the visible capsule
+	pillH      = 30
+	pillW      = 78
+	waveW      = 43.5
+	textW      = 244
+	livePillW  = pillW + 8 + textW
+	overlayH   = pillH + 2*margin
+	overlayGap = 10
+	liveRunes  = 48
 
-	bars       = 14
+	bars       = 10
 	barStep    = 80 * time.Millisecond
 	exitLength = 180 * time.Millisecond
 )
@@ -91,22 +89,23 @@ func newOverlay() *overlay {
 // show показывает поп-овер.
 // level возвращает громкость микрофона от 0 до 1; live оставляет место под текст.
 func (o *overlay) show(level func() float32, live bool) {
-	width := overlayWidth(live)
-	x, y := overlayPosition(width)
 	mygo.RunOnMain(func() {
 		o.gen++
-		gen := o.gen
 		o.view.reset(level, live)
+		// Accessibility may be waiting for another app. Never hold up mic stop.
+		go o.position(o.gen, overlayWidth(live))
+	})
+}
+
+func (o *overlay) position(gen, width int) {
+	x, y := overlayPosition(width)
+	mygo.RunOnMain(func() {
+		if o.gen != gen {
+			return
+		}
 		o.win.SetBounds(mygo.Rectangle{X: x, Y: y, Width: width, Height: overlayH})
 		o.win.ShowInactive()
-		// Капсула появляется кадром позже окна, иначе анимации входа не будет.
-		time.AfterFunc(20*time.Millisecond, func() {
-			mygo.RunOnMain(func() {
-				if o.gen == gen {
-					o.view.visible.Set(true)
-				}
-			})
-		})
+		o.view.visible.Set(true)
 	})
 }
 
@@ -115,11 +114,7 @@ func (o *overlay) text(text string) {
 	if r := []rune(text); len(r) > liveRunes {
 		text = "…" + string(r[len(r)-liveRunes:])
 	}
-	mygo.RunOnMain(func() {
-		if text != "" {
-			o.view.words.Set(text)
-		}
-	})
+	mygo.RunOnMain(func() { o.view.words.Set(text) })
 }
 
 // busy меняет волну на бегущие точки: идёт распознавание.
@@ -132,6 +127,7 @@ func (o *overlay) hide() {
 		o.gen++
 		gen := o.gen
 		o.view.visible.Set(false)
+		o.view.words.Set("")
 		time.AfterFunc(exitLength, func() {
 			mygo.RunOnMain(func() {
 				if o.gen == gen {
@@ -161,8 +157,7 @@ func newWaveView() *waveView {
 
 func (v *waveView) reset(level func() float32, live bool) {
 	v.live.Set(live)
-	v.words.Set(i18n.T("Говори…", "Speak…"))
-	v.level, v.busy, v.current, v.since = level, false, 0, 0
+	v.level, v.busy, v.current, v.since, v.phase = level, false, 0, 0, 0
 	v.history = [bars]float32{}
 }
 
@@ -182,32 +177,49 @@ func (v *waveView) build() {
 		}
 	})
 
-	pill := s.Of(
-		s.Height(pillH),
-		s.Align(s.Center), s.Justify(s.Center), s.Gap(8),
-		s.Radius(pillH/2), s.Background(s.RGBA(28, 28, 30, 0.94)),
-		ui.Animate(&ui.Transition{Animation: ui.Bouncy, ExitDuration: exitLength}),
-		s.Enter(s.Opacity(0), s.Y(10), s.Scale(0.6)),
-		s.Exit(s.Opacity(0), s.Y(6), s.Scale(0.8)),
-	)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 		ui.Show(v.visible, func() {
-			ui.Row().Style(s.Dynamic(func() s.Attr {
-				if v.live.Get() {
-					return s.Of(pill, s.Width(livePillW))
+			ctx := ui.Current()
+			ui.DynamicOn(func() bool {
+				return ctx.NativeGlassSupported() && !ctx.Preferences().ReduceTransparency
+			}, func(glass bool) {
+				pill := ui.Row().Style(
+					s.Height(pillH), s.Radius(pillH/2), s.PaddingX(11), s.Gap(8), s.Align(s.Center),
+					ui.Animate(&ui.Transition{Animation: ui.Smooth, ExitDuration: exitLength}),
+					s.Enter(s.Opacity(0), s.Y(4)), s.Exit(s.Opacity(0), s.Y(3)),
+				)
+				if glass {
+					pill.NativeGlass(ui.NativeGlassSpec{})
+				} else {
+					pill.Style(s.Background(s.Palette.Surface), s.BorderColor(s.Palette.Border), s.BorderWidth(1), s.PaddingX(10))
 				}
-				return s.Of(pill, s.Width(pillW))
-			})).Children(func() {
-				canvas = ui.Box().Style(s.Width(waveW), s.Height(pillH-8)).Draw(v.draw)
-				ui.Show(v.live, func() {
-					ui.Text(v.words).Style(
-						s.Width(livePillW-waveW-30), s.FontSize(12),
-						s.TextColor(s.RGB(255, 255, 255)),
-					)
+				pill.Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(7), s.NoShrink(true)).Children(func() {
+						ui.Box().Style(s.Width(5.5), s.Height(5.5), s.Radius(3), s.Background(s.RGB(255, 150, 30)))
+						canvas = ui.Box().Style(s.Width(waveW), s.Height(17)).Draw(v.draw)
+					})
+					ui.Show(func() bool { return v.live.Get() && v.words.Get() != "" }, func() {
+						textStyle := s.Of(s.FontSize(13), s.FontWeight(500), s.SingleLine(true))
+						ui.Text(func() string {
+							return draftTail(v.words.Get(), func(text string) bool {
+								return ctx.ShapeText(text, textStyle, 0).Width <= textW
+							})
+						}).Style(textStyle, s.MaxWidth(textW))
+					})
 				})
 			})
 		})
 	})
+}
+
+// Keep new words in view, including in scripts with wide glyphs.
+func draftTail(text string, fits func(string) bool) string {
+	if fits(text) {
+		return text
+	}
+	r := []rune(text)
+	start := sort.Search(len(r), func(i int) bool { return fits("…" + string(r[i:])) })
+	return "…" + string(r[start:])
 }
 
 func (v *waveView) tick(delta time.Duration) {
@@ -233,9 +245,13 @@ func (v *waveView) draw(p *ui.Painter, r ui.Rect) {
 		for i := range 3 {
 			wave := math.Max(0, math.Sin(v.phase*7-float64(i)*0.9))
 			dot := ui.Rect{X: midX + float32(i-1)*8 - 2, Y: midY - 2 - float32(wave)*2, W: 4, H: 4}
-			p.Fill(dot, s.RGBA(255, 255, 255, 0.4+0.6*float32(wave)), 2)
+			p.Fill(dot, s.Palette.Text.Alpha(0.4+0.6*float32(wave)), 2)
 		}
 		return
+	}
+	color := s.RGB(0, 133, 183)
+	if p.Theme().Dark {
+		color = s.RGB(80, 224, 255)
 	}
 	const barW = 2.5
 	step := (r.W - barW) / (bars - 1)
@@ -243,6 +259,6 @@ func (v *waveView) draw(p *ui.Painter, r ui.Rect) {
 		h := barW + level*(r.H-barW)
 		bar := ui.Rect{X: r.X + float32(i)*step, Y: midY - h/2, W: barW, H: h}
 		// Старые столбики бледнее.
-		p.Fill(bar, s.RGBA(100, 210, 255, 0.3+0.7*float32(i)/(bars-1)), barW/2)
+		p.Fill(bar, color.Alpha(0.4+0.6*float32(i)/(bars-1)), barW/2)
 	}
 }

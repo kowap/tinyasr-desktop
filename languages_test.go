@@ -10,6 +10,7 @@ import (
 
 	"tinyasr-desktop/internal/asr"
 	"tinyasr-desktop/internal/config"
+	"tinyasr-desktop/internal/i18n"
 	"tinyasr-desktop/internal/models"
 )
 
@@ -97,4 +98,24 @@ func TestOfficialPack(t *testing.T) {
 func found(view *ui.Tester, label string) bool {
 	_, ok := view.Find(label)
 	return ok
+}
+
+func TestLanguageBrowserUkrainian(t *testing.T) {
+	i18n.Set("uk")
+	defer i18n.Set("en")
+	for code := range models.Languages {
+		if speechNamesUK[code] == "" {
+			t.Errorf("missing name for %q", code)
+		}
+	}
+	a := &app{dir: t.TempDir(), panel: newPanel(config.Config{Lang: "en"})}
+	v := ui.NewTester(a.languageView, panelW, 420)
+	defer v.Close()
+	for _, q := range []string{"німецька", "German", "de"} {
+		a.panel.languages.query.Set(q)
+		v.Frame()
+		if !v.HasText("Німецька") || !v.HasText("Завантажити 32 МБ") {
+			t.Fatal(q, v.Texts())
+		}
+	}
 }

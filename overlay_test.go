@@ -17,3 +17,13 @@ func TestWriteSoundCreatesDir(t *testing.T) {
 		t.Fatalf("записано %d байт, ошибка %v", len(got), err)
 	}
 }
+
+func TestDraftTail(t *testing.T) {
+	fits := func(s string) bool { return len([]rune(s)) <= 8 }
+	if got := draftTail("нові слова", fits); got != "…і слова" {
+		t.Fatalf("tail %q", got)
+	}
+	if got := draftTail("Привіт", fits); got != "Привіт" {
+		t.Fatalf("short %q", got)
+	}
+}
